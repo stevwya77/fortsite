@@ -4,15 +4,53 @@ node_modules
 # sst
 .sst
 
-# tmp files
-.#*
+# build outputs
+dist
+dist-ssr
+out
+*.tgz
 
-# env 
-.env*.local
+# env / secrets
 .env
+.env.*
+!.env.example
 
-# opennext
+# deploy artifacts
 .open-next
 
-# misc
+# logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# test / coverage
+coverage
+*.lcov
+
+# caches
+.cache
+.eslintcache
+*.tsbuildinfo
+.turbo
+.vite
+
+# editors
+.vscode/*
+!.vscode/extensions.json
+.idea
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# os
 .DS_Store
+Thumbs.db
+
+# tmp files
+.#*
