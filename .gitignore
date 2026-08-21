@@ -14,9 +14,14 @@ out
 .env
 .env.*
 !.env.example
+*.pem
+*.key
 
 # deploy artifacts
 .open-next
+
+# local dev (API uploads, etc.)
+.local
 
 # logs
 logs
@@ -52,5 +57,5 @@ coverage
 .DS_Store
 Thumbs.db
 
-# local dev (no AWS)
-.local
+# tmp
+.#*
