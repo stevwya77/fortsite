@@ -1,11 +1,16 @@
 import { Hono } from "hono";
 import { handle } from "hono/aws-lambda";
 import { Resource } from "sst";
-import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
+import { S3Client, PutObjectCommand, GetObjectCommand } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { randomUUID } from "crypto";
 
 const app = new Hono();
+
+type ExamData = {
+  title: string;
+  description: string;
+};
 
 // Initialize S3 client (uses IAM role from Lambda)
 const s3 = new S3Client({});
@@ -41,7 +46,7 @@ app.post("/exams", async (c) => {
   const contentType = c.req.header("content-type") || "";
 
   let fileUrl: string | undefined;
-  let examData: any;
+  let examData: ExamData;
 
   if (contentType.includes("multipart/form-data")) {
     // --- Direct file upload ---
@@ -57,8 +62,8 @@ app.post("/exams", async (c) => {
 
     // Optionally, also accept other form fields like title, description
     examData = {
-      title: body["title"] || "Untitled",
-      description: body["description"] || "",
+      title: String(body["title"] ?? "Untitled"),
+      description: String(body["description"] ?? ""),
     };
   } else if (contentType.includes("application/json")) {
     const json = await c.req.json();
@@ -67,8 +72,8 @@ app.post("/exams", async (c) => {
     }
     fileUrl = json.fileUrl;
     examData = {
-      title: json.title || "Untitled",
-      description: json.description || "",
+      title: json.title ?? "Untitled",
+      description: json.description ?? "",
     };
   } else {
     return c.json({ error: "Unsupported content type" }, 415);

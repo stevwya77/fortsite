@@ -4,7 +4,12 @@
   "workspaces": [
     "packages/*"
   ],
-  "scripts": {},
+  "scripts": {
+    "dev": "sst dev",
+    "deploy": "sst deploy",
+    "remove": "sst remove",
+    "build:api": "bun run --cwd packages/api build"
+  },
   "devDependencies": {
     "@tsconfig/node22": "^22",
     "typescript": "^5"
