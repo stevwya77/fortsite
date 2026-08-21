@@ -1,81 +1,141 @@
-# Monorepo Template
+# Fortsite
 
-A template to create a monorepo SST v3 project. [Learn more](https://sst.dev/docs/set-up-a-monorepo).
+A Bun monorepo for Fortsite — an SST v3 app on AWS with a Hono API, React frontend, and shared packages.
 
-## Get started
+## Stack
 
-1. Use this template to [create your own repo](https://docs.github.com/en/repositories/creating-and-managing-repositories/creating-a-repository-from-a-template).
+- **[SST v3](https://sst.dev)** — infrastructure and deployment on AWS
+- **[Bun](https://bun.sh)** — package manager and runtime
+- **[Hono](https://hono.dev)** — API framework (Lambda)
+- **[React + Vite](https://vite.dev)** — frontend (`packages/frontend`)
+- **[Tailwind CSS v4](https://tailwindcss.com)** + **[shadcn/ui](https://ui.shadcn.com)** — UI components
 
-2. Clone the new repo.
+## Prerequisites
 
-   ```bash
-   git clone <REPO_URL> MY_APP
-   cd MY_APP
-   ```
+- [Bun](https://bun.sh) 1.x
+- AWS credentials configured locally (`aws configure` or equivalent)
+- Node.js 20+ (used by SST and the Lambda runtime)
 
-3. Rename the files in the project to the name of your app.
+## Getting started
 
-   ```bash
-   npx replace-in-file '/fortsite/g' 'MY_APP' '**/*.*' --verbose
-   ```
+```bash
+bun install
+bunx sst dev
+```
 
-4. Deploy!
+SST starts a local dev environment and deploys your stage to AWS. When the API is ready, SST prints the function URL in the terminal.
 
-   ```bash
-   npm install
-   npx sst deploy
-   ```
+Build the API before deploy (SST bundles from the compiled output):
 
-5. Optionally, enable [_git push to deploy_](https://sst.dev/docs/console/#autodeploy).
+```bash
+cd packages/api
+bun run build
+```
 
-## Usage
+Run the frontend locally:
 
-This template uses [npm Workspaces](https://docs.npmjs.com/cli/v8/using-npm/workspaces). It has 3 packages to start with and you can add more it.
+```bash
+cd packages/frontend
+bun run dev
+```
 
-1. `core/`
+Deploy to AWS:
 
-   This is for any shared code. It's defined as modules. For example, there's the `Example` module.
+```bash
+bunx sst deploy
+```
 
-   ```ts
-   export module Example {
-     export function hello() {
-       return "Hello, world!";
-     }
-   }
-   ```
+Remove a non-production stage:
 
-   That you can use across other packages using.
+```bash
+bunx sst remove
+```
 
-   ```ts
-   import { Example } from "@aws-monorepo/core/example";
+## Project structure
 
-   Example.hello();
-   ```
+```
+fortsite/
+├── infra/              # SST infrastructure (split by resource)
+│   ├── api.ts          # Hono Lambda function + URL
+│   ├── storage.ts      # S3 bucket
+│   └── web.ts          # Static site (frontend) — wire into sst.config.ts to enable
+├── packages/
+│   ├── api/            # Hono API, compiled to dist/ for Lambda
+│   ├── frontend/       # React + Vite + Tailwind app
+│   ├── core/           # Shared code and Vitest tests
+│   ├── functions/      # Legacy Lambda handler (template)
+│   └── scripts/        # One-off scripts via `sst shell`
+├── clerk-fortsite/     # Clerk + React reference app with agent skills
+└── sst.config.ts       # SST app entry point
+```
 
-   We also have [Vitest](https://vitest.dev/) configured for testing this package with the `sst shell` CLI.
+## Packages
 
-   ```bash
-   npm test
-   ```
+### `packages/api`
 
-2. `functions/`
+Hono app exported as an AWS Lambda handler.
 
-   This is for your Lambda functions and it uses the `core` package as a local dependency.
+```bash
+cd packages/api
+bun run build        # compile to dist/
+```
 
-3. `scripts/`
+Routes:
 
-    This is for any scripts that you can run on your SST app using the `sst shell` CLI and [`tsx`](https://www.npmjs.com/package/tsx). For example, you can run the example script using:
+- `GET /` — hello response
+- `GET /health` — health check
 
-   ```bash
-   npm run shell src/example.ts
-   ```
+### `packages/frontend`
 
-### Infrastructure
+React SPA built with Vite. Uses shadcn/ui and Tailwind v4.
 
-The `infra/` directory allows you to logically split the infrastructure of your app into separate files. This can be helpful as your app grows.
+```bash
+cd packages/frontend
+bun run dev          # local dev server
+bun run build        # production build → dist/
+bun run lint         # oxlint
+```
 
-In the template, we have an `api.ts`, and `storage.ts`. These export the created resources. And are imported in the `sst.config.ts`.
+To deploy the frontend as a static site, import `./infra/web` in `sst.config.ts`.
 
----
+### `packages/core`
 
-**Join our community** [Discord](https://sst.dev/discord) | [YouTube](https://www.youtube.com/c/sst-dev) | [X.com](https://x.com/SST_dev)
+Shared modules used across the monorepo. Import via the `@fortsite/core` workspace package.
+
+```bash
+cd packages/core
+bun run test         # runs vitest inside sst shell
+```
+
+### `packages/scripts`
+
+Utility scripts that need access to linked SST resources.
+
+```bash
+cd packages/scripts
+bun run shell src/example.ts
+```
+
+## Infrastructure
+
+Infrastructure is defined in `infra/` and composed in `sst.config.ts`.
+
+| Resource | File | Description |
+|---|---|---|
+| `MyBucket` | `infra/storage.ts` | S3 bucket |
+| `MyApi` | `infra/api.ts` | Lambda function with a public URL |
+| `Frontend` | `infra/web.ts` | Static site for `packages/frontend` (not yet wired in) |
+
+Production stages are protected and use `removal: "retain"`. All other stages are torn down on remove.
+
+## Environment variables
+
+Create a `.env` or `.env.local` file at the repo root for SST secrets and stage config. These files are gitignored.
+
+For Clerk integration, see `clerk-fortsite/` — it includes a standalone React app and agent skill docs for wiring up auth.
+
+## Learn more
+
+- [SST monorepo guide](https://sst.dev/docs/set-up-a-monorepo)
+- [SST docs](https://sst.dev/docs)
+- [Hono AWS Lambda adapter](https://hono.dev/docs/getting-started/aws-lambda)
