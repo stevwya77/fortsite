@@ -52,5 +52,5 @@ coverage
 .DS_Store
 Thumbs.db
 
-# tmp files
-.#*
+# local dev (no AWS)
+.local
