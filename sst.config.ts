@@ -1,6 +1,5 @@
 /// <reference path="./.sst/platform/config.d.ts" />
 
-
 export default $config({
   app(input) {
     return {
@@ -12,10 +11,13 @@ export default $config({
   },
   async run() {
     const storage = await import("./infra/storage");
-    await import("./infra/api");
+    const { api } = await import("./infra/api");
+    const { frontend } = await import("./infra/web");
 
     return {
-      MyBucket: storage.bucket.name,
+      ExamFiles: storage.bucket.name,
+      Api: api.url,
+      Frontend: frontend.url,
     };
   },
 });

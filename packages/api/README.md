@@ -1,15 +1,17 @@
-# api
+# Hono API
 
-To install dependencies:
+Exam upload API deployed as an AWS Lambda function.
 
-```bash
-bun install
-```
-
-To run:
+## Scripts
 
 ```bash
-bun run index.ts
+bun run dev      # local server at http://localhost:3000 (no AWS)
+bun run build    # compile Lambda handler to dist/
 ```
 
-This project was created using `bun init` in bun v1.4.0. [Bun](https://bun.com) is a fast all-in-one JavaScript runtime.
+## Routes
+
+- `GET /health` — health check
+- `POST /exams` — create an exam (multipart file upload or JSON with `fileUrl`)
+
+Local dev saves uploads to `.local/uploads`. Deployed Lambda uses the linked `ExamFiles` S3 bucket.

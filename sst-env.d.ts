@@ -5,6 +5,11 @@ declare module "sst" {
       name: string;
       type: "sst.aws.Bucket";
     };
+    Api: {
+      name: string;
+      type: "sst.aws.Function";
+      url: string;
+    };
   }
 }
 
