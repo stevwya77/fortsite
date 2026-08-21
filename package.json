@@ -5,8 +5,9 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "sst dev",
-    "dev:local": "bun run --cwd packages/api dev",
+    "dev": "bun scripts/dev-local.ts",
+    "dev:sst": "sst dev",
+    "dev:api": "bun run --cwd packages/api dev",
     "dev:frontend": "bun run --cwd packages/frontend dev",
     "deploy": "sst deploy",
     "remove": "sst remove",
