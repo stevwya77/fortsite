@@ -9,6 +9,7 @@
     "dev:sst": "sst dev",
     "dev:api": "bun run --cwd packages/api dev",
     "dev:frontend": "bun run --cwd packages/frontend dev",
+    "test": "bun run --cwd packages/api test",
     "deploy": "bun run build:api && sst deploy",
     "remove": "sst remove",
     "build:api": "bun run --cwd packages/api build"

@@ -24,6 +24,14 @@ This starts:
 
 Run them individually with `bun run dev:frontend` or `bun run dev:api`.
 
+## Testing
+
+```bash
+bun run test
+```
+
+API tests live in `packages/api/src/app.test.ts` and run with Bun's built-in test runner. They pass a fake storage object to `createApp`, so they need no AWS credentials and write nothing to disk.
+
 ## AWS deployment
 
 Requires AWS credentials (`aws configure` or `AWS_PROFILE`).
