@@ -1,10 +1,14 @@
-import { and, desc, eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { and, asc, desc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { Hono, type Context } from "hono";
+import { z } from "zod";
 import type { AuthProvider } from "./auth";
 import { schema, type Db } from "./db";
+import { EXTRACTABLE_TYPES, ExtractionError, type ExtractedExam, type QuestionExtractor } from "./extract";
+import { STARTER_GRAPHS } from "./starter-skills";
 import type { FileStorage } from "./storage";
 
-const { users, documents, documentKind } = schema;
+const { users, documents, documentKind, courses, skills, skillPrerequisites, questions, steps, stepSkills } =
+  schema;
 
 /**
  * Upload limits. Lambda function URLs cap request bodies at 6 MB (less after
@@ -21,15 +25,20 @@ export const ALLOWED_TYPES = new Set([
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/** An extraction still "running" after this long is treated as crashed and can be restarted. */
+export const EXTRACTION_STALE_MS = 12 * 60 * 1000;
+
 export type AppDeps = {
   db: Db;
   storage: FileStorage;
   auth: AuthProvider;
+  /** The AI that splits exams into questions. Null when no API key is set. */
+  extractor?: QuestionExtractor | null;
 };
 
 type Env = { Variables: { authUserId: string } };
 
-export function createApp({ db, storage, auth }: AppDeps) {
+export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
   const app = new Hono<Env>();
 
   // The only route that works without signing in.
@@ -121,6 +130,9 @@ export function createApp({ db, storage, auth }: AppDeps) {
     const title = String(body["title"] ?? "").trim().slice(0, 200) || "Untitled";
 
     const user = await currentUser(c.get("authUserId"));
+    const courseIdText = String(body["courseId"] ?? "").trim();
+    const course = courseIdText ? await ownedCourse(user.id, courseIdText) : null;
+    if (courseIdText && !course) return c.json({ error: "Course not found" }, 404);
     const id = crypto.randomUUID();
     const fileKey = `${userPrefix(user.id)}documents/${id}`;
 
@@ -131,6 +143,7 @@ export function createApp({ db, storage, auth }: AppDeps) {
         .values({
           id,
           ownerId: user.id,
+          courseId: course?.id ?? null,
           kind: kind as Document["kind"],
           title,
           year,
@@ -173,6 +186,517 @@ export function createApp({ db, storage, auth }: AppDeps) {
     return c.json({ deleted: true });
   });
 
+  app.patch("/documents/:id", async (c) => {
+    const doc = await ownedDocument(c.get("authUserId"), c.req.param("id"));
+    if (!doc) return c.json({ error: "Not found" }, 404);
+    const input = await readJson(c, DocumentPatch);
+    if (!input.ok) return input.response;
+    const changes: Partial<Document> = {};
+    if (input.data.title !== undefined) changes.title = input.data.title.trim().slice(0, 200) || "Untitled";
+    if (input.data.courseId !== undefined) {
+      if (input.data.courseId === null) changes.courseId = null;
+      else {
+        const course = await ownedCourse(doc.ownerId, input.data.courseId);
+        if (!course) return c.json({ error: "Course not found" }, 404);
+        changes.courseId = course.id;
+      }
+    }
+    const movedCourse = changes.courseId !== undefined && changes.courseId !== doc.courseId;
+    const updated = await db.transaction(async (tx) => {
+      // Skill tags belong to the old course, so they come off when a document moves.
+      if (movedCourse) {
+        await tx.delete(stepSkills).where(
+          inArray(
+            stepSkills.stepId,
+            tx
+              .select({ id: steps.id })
+              .from(steps)
+              .innerJoin(questions, eq(questions.id, steps.questionId))
+              .where(eq(questions.documentId, doc.id)),
+          ),
+        );
+      }
+      const [row] = Object.keys(changes).length
+        ? await tx.update(documents).set(changes).where(eq(documents.id, doc.id)).returning()
+        : [doc];
+      return row;
+    });
+    return c.json({ document: publicDocument(updated!) });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Courses and skills. A course and its skill graph belong to one student.
+
+  async function ownedCourse(userId: string, id: string) {
+    if (!UUID.test(id)) return null;
+    const [course] = await db
+      .select()
+      .from(courses)
+      .where(and(eq(courses.id, id), eq(courses.ownerId, userId)));
+    return course ?? null;
+  }
+
+  async function ownedSkill(userId: string, id: string) {
+    if (!UUID.test(id)) return null;
+    const [row] = await db
+      .select({ skill: skills })
+      .from(skills)
+      .innerJoin(courses, eq(courses.id, skills.courseId))
+      .where(and(eq(skills.id, id), eq(courses.ownerId, userId)));
+    return row?.skill ?? null;
+  }
+
+  /** A course's skills, with the IDs of the skills each one requires. */
+  async function courseSkills(courseId: string) {
+    const rows = await db
+      .select()
+      .from(skills)
+      .where(eq(skills.courseId, courseId))
+      .orderBy(asc(skills.layer), asc(skills.name));
+    const prereqs = rows.length
+      ? await db
+          .select()
+          .from(skillPrerequisites)
+          .where(inArray(skillPrerequisites.skillId, rows.map((r) => r.id)))
+      : [];
+    return rows.map((s) => ({
+      id: s.id,
+      name: s.name,
+      description: s.description,
+      layer: s.layer,
+      source: s.source,
+      requires: prereqs.filter((p) => p.skillId === s.id).map((p) => p.requiresSkillId),
+    }));
+  }
+
+  app.get("/courses", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const rows = await db
+      .select()
+      .from(courses)
+      .where(eq(courses.ownerId, user.id))
+      .orderBy(asc(courses.createdAt));
+    return c.json({ courses: rows.map(publicCourse), starters: starterList() });
+  });
+
+  app.post("/courses", async (c) => {
+    const input = await readJson(c, CourseInput);
+    if (!input.ok) return input.response;
+    const starter = input.data.starter ? STARTER_GRAPHS[input.data.starter] : undefined;
+    if (input.data.starter && !starter) return c.json({ error: "Unknown starter skill graph" }, 400);
+    const user = await currentUser(c.get("authUserId"));
+
+    const course = await db.transaction(async (tx) => {
+      const [course] = await tx
+        .insert(courses)
+        .values({ ownerId: user.id, name: input.data.name.trim(), term: input.data.term?.trim() || null })
+        .returning();
+      if (starter) {
+        const created = await tx
+          .insert(skills)
+          .values(
+            starter.skills.map((s) => ({
+              courseId: course!.id,
+              name: s.name,
+              description: s.description,
+              layer: s.layer,
+              source: "starter",
+            })),
+          )
+          .returning();
+        const idByName = new Map(created.map((s) => [s.name, s.id]));
+        const pairs = starter.skills.flatMap((s) =>
+          s.requires.map((r) => ({ skillId: idByName.get(s.name)!, requiresSkillId: idByName.get(r)! })),
+        );
+        if (pairs.length) await tx.insert(skillPrerequisites).values(pairs);
+      }
+      return course!;
+    });
+    return c.json({ course: publicCourse(course) }, 201);
+  });
+
+  app.get("/courses/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const course = await ownedCourse(user.id, c.req.param("id"));
+    if (!course) return c.json({ error: "Not found" }, 404);
+    return c.json({ course: publicCourse(course), skills: await courseSkills(course.id) });
+  });
+
+  app.delete("/courses/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const course = await ownedCourse(user.id, c.req.param("id"));
+    if (!course) return c.json({ error: "Not found" }, 404);
+    // Documents stay (moved out of the course); questions keep their text but
+    // lose skill tags, since the skills belonged to the course.
+    await db.delete(courses).where(eq(courses.id, course.id));
+    return c.json({ deleted: true });
+  });
+
+  /** Checks that every required skill is in the course and not the skill itself. */
+  async function validRequires(courseId: string, requires: string[], selfId?: string) {
+    const unique = [...new Set(requires)];
+    if (selfId && unique.includes(selfId)) return null;
+    if (!unique.every((id) => UUID.test(id))) return null;
+    if (!unique.length) return unique;
+    const found = await db
+      .select({ id: skills.id })
+      .from(skills)
+      .where(and(eq(skills.courseId, courseId), inArray(skills.id, unique)));
+    return found.length === unique.length ? unique : null;
+  }
+
+  app.post("/courses/:id/skills", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const course = await ownedCourse(user.id, c.req.param("id"));
+    if (!course) return c.json({ error: "Not found" }, 404);
+    const input = await readJson(c, SkillInput);
+    if (!input.ok) return input.response;
+    const requires = await validRequires(course.id, input.data.requires ?? []);
+    if (!requires) return c.json({ error: "Required skills must be other skills in this course" }, 400);
+
+    const [skill] = await db
+      .insert(skills)
+      .values({
+        courseId: course.id,
+        name: input.data.name.trim(),
+        description: input.data.description?.trim() ?? "",
+        layer: input.data.layer ?? 1,
+        source: "student",
+      })
+      .onConflictDoNothing()
+      .returning();
+    if (!skill) return c.json({ error: "This course already has a skill with that name" }, 409);
+    if (requires.length) {
+      await db.insert(skillPrerequisites).values(requires.map((r) => ({ skillId: skill.id, requiresSkillId: r })));
+    }
+    return c.json({ skill: { ...publicSkill(skill), requires } }, 201);
+  });
+
+  app.patch("/skills/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const skill = await ownedSkill(user.id, c.req.param("id"));
+    if (!skill) return c.json({ error: "Not found" }, 404);
+    const input = await readJson(c, SkillInput.partial());
+    if (!input.ok) return input.response;
+    const requires = input.data.requires
+      ? await validRequires(skill.courseId, input.data.requires, skill.id)
+      : undefined;
+    if (requires === null) return c.json({ error: "Required skills must be other skills in this course" }, 400);
+
+    const changes: Partial<schema.Skill> = {};
+    if (input.data.name !== undefined) changes.name = input.data.name.trim();
+    if (input.data.description !== undefined) changes.description = input.data.description.trim();
+    if (input.data.layer !== undefined) changes.layer = input.data.layer;
+    try {
+      await db.transaction(async (tx) => {
+        if (Object.keys(changes).length) await tx.update(skills).set(changes).where(eq(skills.id, skill.id));
+        if (requires) {
+          await tx.delete(skillPrerequisites).where(eq(skillPrerequisites.skillId, skill.id));
+          if (requires.length) {
+            await tx
+              .insert(skillPrerequisites)
+              .values(requires.map((r) => ({ skillId: skill.id, requiresSkillId: r })));
+          }
+        }
+      });
+    } catch (err) {
+      if (isUniqueViolation(err)) return c.json({ error: "This course already has a skill with that name" }, 409);
+      throw err;
+    }
+    const updated = (await courseSkills(skill.courseId)).find((s) => s.id === skill.id);
+    return c.json({ skill: updated });
+  });
+
+  app.delete("/skills/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const skill = await ownedSkill(user.id, c.req.param("id"));
+    if (!skill) return c.json({ error: "Not found" }, 404);
+    await db.delete(skills).where(eq(skills.id, skill.id));
+    return c.json({ deleted: true });
+  });
+
+  // ---------------------------------------------------------------------------
+  // Splitting a document into questions with the AI.
+
+  app.post("/documents/:id/extract", async (c) => {
+    const doc = await ownedDocument(c.get("authUserId"), c.req.param("id"));
+    if (!doc) return c.json({ error: "Not found" }, 404);
+    if (!extractor) return c.json({ error: "The AI isn't set up on this server (no Anthropic API key)" }, 503);
+    if (!doc.courseId) return c.json({ error: "Choose a course for this document first" }, 400);
+    if (!EXTRACTABLE_TYPES.has(doc.contentType)) {
+      return c.json({ error: "This file type can't be read yet. Upload a PDF, PNG, JPEG or WebP." }, 415);
+    }
+    const course = await ownedCourse(doc.ownerId, doc.courseId);
+    if (!course) return c.json({ error: "Course not found" }, 404);
+
+    // Claim the document, unless an extraction is already running. One that
+    // has been "running" for too long probably crashed, so it can be restarted.
+    const staleBefore = new Date(Date.now() - EXTRACTION_STALE_MS);
+    const [claimed] = await db
+      .update(documents)
+      .set({ extractionStatus: "running", extractionError: null, extractionStartedAt: new Date() })
+      .where(
+        and(
+          eq(documents.id, doc.id),
+          or(ne(documents.extractionStatus, "running"), lt(documents.extractionStartedAt, staleBefore)),
+        ),
+      )
+      .returning();
+    if (!claimed) return c.json({ error: "This document is already being split" }, 409);
+
+    // The request waits for the AI (up to several minutes). The browser
+    // doesn't need to: it can poll GET /documents/:id for the status.
+    try {
+      const existingSkills = await courseSkills(course.id);
+      const bytes = await storage.get(doc.fileKey);
+      const result = await extractor.extract({
+        file: { bytes, contentType: doc.contentType },
+        kind: doc.kind,
+        courseName: course.name,
+        existingSkills,
+      });
+      await saveExtraction(doc, course.id, result);
+      const [done] = await db
+        .update(documents)
+        .set({ extractionStatus: "done" })
+        .where(eq(documents.id, doc.id))
+        .returning();
+      return c.json({ document: publicDocument(done!) });
+    } catch (err) {
+      const message =
+        err instanceof ExtractionError ? err.message : "Something went wrong while splitting this document";
+      if (!(err instanceof ExtractionError)) console.error("Extraction failed:", err instanceof Error ? err.message : err);
+      const [failed] = await db
+        .update(documents)
+        .set({ extractionStatus: "failed", extractionError: message })
+        .where(eq(documents.id, doc.id))
+        .returning();
+      return c.json({ document: publicDocument(failed!), error: message }, 502);
+    }
+  });
+
+  /**
+   * Saves the AI's questions as drafts. Running it again replaces earlier
+   * drafts but never touches questions the student has already reviewed.
+   */
+  async function saveExtraction(doc: Document, courseId: string, result: ExtractedExam) {
+    await db.transaction(async (tx) => {
+      await tx.delete(questions).where(and(eq(questions.documentId, doc.id), eq(questions.status, "draft")));
+      const reviewed = await tx
+        .select({ label: questions.label, position: questions.position })
+        .from(questions)
+        .where(eq(questions.documentId, doc.id));
+      const reviewedLabels = new Set(reviewed.map((q) => normalize(q.label)));
+      let position = reviewed.reduce((max, q) => Math.max(max, q.position), -1) + 1;
+
+      // Skills by lowercase name, creating any the AI proposed.
+      const existing = await tx.select().from(skills).where(eq(skills.courseId, courseId));
+      const idByName = new Map(existing.map((s) => [normalize(s.name), s.id]));
+      const skillId = async (name: string, layer = 1, description = "") => {
+        const key = normalize(name);
+        if (!key) return null;
+        const known = idByName.get(key);
+        if (known) return known;
+        const [created] = await tx
+          .insert(skills)
+          .values({ courseId, name: name.trim().slice(0, 120), description, layer: clampLayer(layer), source: "ai" })
+          .onConflictDoNothing()
+          .returning();
+        if (!created) return null;
+        idByName.set(key, created.id);
+        return created.id;
+      };
+
+      const newSkillIds = new Map<string, string>();
+      for (const s of result.newSkills) {
+        const id = await skillId(s.name, s.layer, s.description.trim());
+        if (id) newSkillIds.set(s.name, id);
+      }
+      for (const s of result.newSkills) {
+        const id = newSkillIds.get(s.name);
+        if (!id) continue;
+        for (const r of s.requires) {
+          const requiredId = idByName.get(normalize(r));
+          if (requiredId && requiredId !== id) {
+            await tx.insert(skillPrerequisites).values({ skillId: id, requiresSkillId: requiredId }).onConflictDoNothing();
+          }
+        }
+      }
+
+      for (const q of result.questions) {
+        if (reviewedLabels.has(normalize(q.label))) continue;
+        const [question] = await tx
+          .insert(questions)
+          .values({
+            ownerId: doc.ownerId,
+            documentId: doc.id,
+            position: position++,
+            label: q.label.trim().slice(0, 40) || String(position),
+            prompt: q.prompt,
+            points: q.points,
+            topic: q.topic?.trim() || null,
+          })
+          .returning();
+        const lines = [
+          ...q.steps.map((s) => ({ outline: s.outline, work: s.work, isDecoy: false, skills: s.skills })),
+          ...q.decoys.map((d) => ({ outline: d, work: "", isDecoy: true, skills: [] as string[] })),
+        ];
+        for (const [i, line] of lines.entries()) {
+          const [step] = await tx
+            .insert(steps)
+            .values({ questionId: question!.id, position: i, isDecoy: line.isDecoy, outline: line.outline, work: line.work })
+            .returning();
+          const ids = new Set<string>();
+          for (const name of line.skills) {
+            const id = await skillId(name);
+            if (id) ids.add(id);
+          }
+          if (ids.size) await tx.insert(stepSkills).values([...ids].map((id) => ({ stepId: step!.id, skillId: id })));
+        }
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Questions. Each belongs to one student (ownerId) and one of their documents.
+
+  async function ownedQuestion(userId: string, id: string) {
+    if (!UUID.test(id)) return null;
+    const [question] = await db
+      .select()
+      .from(questions)
+      .where(and(eq(questions.id, id), eq(questions.ownerId, userId)));
+    return question ?? null;
+  }
+
+  /** Questions with their steps and each step's skill IDs, in order. */
+  async function withSteps(rows: schema.Question[]) {
+    if (!rows.length) return [];
+    const stepRows = await db
+      .select()
+      .from(steps)
+      .where(inArray(steps.questionId, rows.map((q) => q.id)))
+      .orderBy(asc(steps.position));
+    const tags = stepRows.length
+      ? await db
+          .select()
+          .from(stepSkills)
+          .where(inArray(stepSkills.stepId, stepRows.map((s) => s.id)))
+      : [];
+    return rows.map((q) => ({
+      ...publicQuestion(q),
+      steps: stepRows
+        .filter((s) => s.questionId === q.id)
+        .map((s) => ({
+          id: s.id,
+          isDecoy: s.isDecoy,
+          outline: s.outline,
+          work: s.work,
+          skillIds: tags.filter((t) => t.stepId === s.id).map((t) => t.skillId),
+        })),
+    }));
+  }
+
+  app.get("/documents/:id/questions", async (c) => {
+    const doc = await ownedDocument(c.get("authUserId"), c.req.param("id"));
+    if (!doc) return c.json({ error: "Not found" }, 404);
+    const rows = await db
+      .select()
+      .from(questions)
+      .where(and(eq(questions.documentId, doc.id), eq(questions.ownerId, doc.ownerId)))
+      .orderBy(asc(questions.position));
+    return c.json({ document: publicDocument(doc), questions: await withSteps(rows) });
+  });
+
+  // The bank for one course, optionally only questions that use one skill.
+  app.get("/courses/:id/questions", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const course = await ownedCourse(user.id, c.req.param("id"));
+    if (!course) return c.json({ error: "Not found" }, 404);
+    const skillFilter = c.req.query("skillId");
+    if (skillFilter && !UUID.test(skillFilter)) return c.json({ questions: [] });
+
+    const conditions = [eq(questions.ownerId, user.id), eq(documents.courseId, course.id)];
+    if (skillFilter) {
+      conditions.push(
+        sql`exists (select 1 from ${steps} join ${stepSkills} on ${stepSkills.stepId} = ${steps.id}
+                    where ${steps.questionId} = ${questions.id} and ${stepSkills.skillId} = ${skillFilter})`,
+      );
+    }
+    const rows = await db
+      .select({ question: questions })
+      .from(questions)
+      .innerJoin(documents, eq(documents.id, questions.documentId))
+      .where(and(...conditions))
+      .orderBy(desc(documents.year), asc(documents.createdAt), asc(questions.position));
+    return c.json({ questions: await withSteps(rows.map((r) => r.question)) });
+  });
+
+  app.get("/questions/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const question = await ownedQuestion(user.id, c.req.param("id"));
+    if (!question) return c.json({ error: "Not found" }, 404);
+    const [full] = await withSteps([question]);
+    return c.json({ question: full });
+  });
+
+  // Saves a reviewed or corrected question: its fields and all of its steps.
+  app.put("/questions/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const question = await ownedQuestion(user.id, c.req.param("id"));
+    if (!question) return c.json({ error: "Not found" }, 404);
+    const input = await readJson(c, QuestionInput);
+    if (!input.ok) return input.response;
+
+    // Skill tags must come from the course of the question's document.
+    const [doc] = await db.select().from(documents).where(eq(documents.id, question.documentId));
+    const tagIds = [...new Set(input.data.steps.flatMap((s) => s.skillIds))];
+    if (tagIds.length) {
+      if (!doc?.courseId || !tagIds.every((id) => UUID.test(id))) {
+        return c.json({ error: "Skills must belong to this question's course" }, 400);
+      }
+      const found = await db
+        .select({ id: skills.id })
+        .from(skills)
+        .where(and(eq(skills.courseId, doc.courseId), inArray(skills.id, tagIds)));
+      if (found.length !== tagIds.length) return c.json({ error: "Skills must belong to this question's course" }, 400);
+    }
+
+    await db.transaction(async (tx) => {
+      await tx
+        .update(questions)
+        .set({
+          label: input.data.label.trim(),
+          prompt: input.data.prompt,
+          points: input.data.points ?? null,
+          topic: input.data.topic?.trim() || null,
+          status: input.data.status,
+          updatedAt: new Date(),
+        })
+        .where(eq(questions.id, question.id));
+      await tx.delete(steps).where(eq(steps.questionId, question.id));
+      for (const [i, s] of input.data.steps.entries()) {
+        const [step] = await tx
+          .insert(steps)
+          .values({ questionId: question.id, position: i, isDecoy: s.isDecoy, outline: s.outline, work: s.work })
+          .returning();
+        const ids = [...new Set(s.skillIds)];
+        if (ids.length) await tx.insert(stepSkills).values(ids.map((id) => ({ stepId: step!.id, skillId: id })));
+      }
+    });
+    const [updated] = await db.select().from(questions).where(eq(questions.id, question.id));
+    const [full] = await withSteps([updated!]);
+    return c.json({ question: full });
+  });
+
+  app.delete("/questions/:id", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const question = await ownedQuestion(user.id, c.req.param("id"));
+    if (!question) return c.json({ error: "Not found" }, 404);
+    await db.delete(questions).where(eq(questions.id, question.id));
+    return c.json({ deleted: true });
+  });
+
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {
     console.error(err);
@@ -188,6 +712,9 @@ type Document = schema.Document;
 function publicDocument(doc: Document) {
   return {
     id: doc.id,
+    courseId: doc.courseId,
+    extractionStatus: doc.extractionStatus,
+    extractionError: doc.extractionError,
     kind: doc.kind,
     title: doc.title,
     year: doc.year,
@@ -195,4 +722,98 @@ function publicDocument(doc: Document) {
     sizeBytes: doc.sizeBytes,
     createdAt: doc.createdAt,
   };
+}
+
+function publicCourse(course: schema.Course) {
+  return { id: course.id, name: course.name, term: course.term, createdAt: course.createdAt };
+}
+
+function publicSkill(skill: schema.Skill) {
+  return {
+    id: skill.id,
+    name: skill.name,
+    description: skill.description,
+    layer: skill.layer,
+    source: skill.source,
+  };
+}
+
+function publicQuestion(q: schema.Question) {
+  return {
+    id: q.id,
+    documentId: q.documentId,
+    position: q.position,
+    label: q.label,
+    prompt: q.prompt,
+    points: q.points,
+    topic: q.topic,
+    status: q.status,
+    updatedAt: q.updatedAt,
+  };
+}
+
+function starterList() {
+  return Object.entries(STARTER_GRAPHS).map(([id, g]) => ({ id, label: g.label, skillCount: g.skills.length }));
+}
+
+const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+const clampLayer = (layer: number) => Math.min(6, Math.max(1, Math.round(layer) || 1));
+
+function isUniqueViolation(err: unknown) {
+  const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as any)?.cause?.code;
+  return code === "23505";
+}
+
+// Request bodies. Text limits keep a single row from growing without bound.
+const name = z.string().trim().min(1).max(120);
+
+const CourseInput = z.object({
+  name,
+  term: z.string().max(60).nullish(),
+  starter: z.string().max(40).nullish(),
+});
+
+const SkillInput = z.object({
+  name,
+  description: z.string().max(1000).optional(),
+  layer: z.number().int().min(1).max(6).optional(),
+  requires: z.array(z.string()).max(50).optional(),
+});
+
+const DocumentPatch = z.object({
+  title: z.string().max(200).optional(),
+  courseId: z.string().nullable().optional(),
+});
+
+const QuestionInput = z.object({
+  label: z.string().trim().min(1).max(40),
+  prompt: z.string().min(1).max(20000),
+  points: z.number().min(0).max(1000).nullish(),
+  topic: z.string().max(120).nullish(),
+  status: z.enum(["draft", "reviewed"]),
+  steps: z
+    .array(
+      z.object({
+        outline: z.string().trim().min(1).max(500),
+        work: z.string().max(20000).default(""),
+        isDecoy: z.boolean().default(false),
+        skillIds: z.array(z.string()).max(10).default([]),
+      }),
+    )
+    .max(40),
+});
+
+/** Parses and validates a JSON body, or returns a 400 response to send instead. */
+async function readJson<T extends z.ZodType>(
+  c: Context,
+  schema: T,
+): Promise<{ ok: true; data: z.infer<T> } | { ok: false; response: Response }> {
+  const raw = await c.req.json().catch(() => undefined);
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
+    return { ok: false, response: c.json({ error: `Invalid request. ${where}${issue?.message ?? ""}`.trim() }, 400) };
+  }
+  return { ok: true, data: parsed.data };
 }

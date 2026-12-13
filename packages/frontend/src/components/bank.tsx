@@ -1,0 +1,78 @@
+import { useEffect, useState } from 'react'
+import { inputClass } from '@/components/form'
+import { RichText } from '@/components/rich-text'
+import { useApi, type Course, type Question, type Skill } from '@/lib/api'
+
+/** Every question in a course, optionally only those that use one skill. */
+export function Bank({ course, skills }: { course: Course; skills: Skill[] }) {
+  const api = useApi()
+  const [skillId, setSkillId] = useState('')
+  const [questions, setQuestions] = useState<Question[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let current = true
+    const query = skillId ? `?skillId=${encodeURIComponent(skillId)}` : ''
+    api<{ questions: Question[] }>(`/courses/${course.id}/questions${query}`)
+      .then((res) => current && setQuestions(res.questions))
+      .catch((err) => current && setError((err as Error).message))
+    return () => {
+      current = false
+    }
+  }, [api, course.id, skillId])
+
+  const skillName = (id: string) => skills.find((s) => s.id === id)?.name
+  const byLayer = [...skills].sort((a, b) => a.layer - b.layer || a.name.localeCompare(b.name))
+
+  return (
+    <section className="flex flex-col gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h2 className="font-heading text-lg font-semibold">Question bank</h2>
+          <p className="text-sm text-muted-foreground">
+            {questions ? `${questions.length} questions` : 'Loading…'}
+            {questions && ` · ${questions.filter((q) => q.status === 'reviewed').length} reviewed`}
+          </p>
+        </div>
+        <label className="flex flex-col gap-1 text-sm">
+          Only questions that use
+          <select className={inputClass} value={skillId} onChange={(e) => setSkillId(e.target.value)}>
+            <option value="">Any skill</option>
+            {byLayer.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.layer}. {s.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {questions?.length === 0 && (
+        <p className="text-sm text-muted-foreground">
+          No questions yet. Upload an exam under Files and split it into questions.
+        </p>
+      )}
+      {questions?.map((q) => {
+        const tagged = [...new Set(q.steps.flatMap((s) => s.skillIds))]
+        return (
+          <article key={q.id} className="flex flex-col gap-2 rounded-lg border p-4">
+            <p className="text-xs text-muted-foreground">
+              Question {q.label}
+              {q.points !== null && ` · ${q.points} points`}
+              {q.topic && ` · ${q.topic}`}
+              {q.status === 'draft' && ' · not reviewed yet'}
+            </p>
+            <RichText text={q.prompt} />
+            <div className="flex flex-wrap gap-1">
+              {tagged.map((id) => (
+                <span key={id} className={`rounded-full border px-2 py-0.5 text-xs ${id === skillId ? 'bg-muted' : ''}`}>
+                  {skillName(id) ?? 'Unknown skill'}
+                </span>
+              ))}
+            </div>
+          </article>
+        )
+      })}
+    </section>
+  )
+}

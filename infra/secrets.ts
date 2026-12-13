@@ -5,4 +5,6 @@ export const secrets = {
   clerkPublishableKey: new sst.Secret("ClerkPublishableKey"),
   // Neon dashboard → Connect → pooled connection string.
   databaseUrl: new sst.Secret("DatabaseUrl"),
+  // Claude Console → API keys. Used to split exams into questions.
+  anthropicApiKey: new sst.Secret("AnthropicApiKey"),
 };

@@ -1,11 +1,10 @@
 import { Show, SignInButton, UserButton } from '@clerk/react'
 import { Button } from '@/components/ui/button'
-import { DeleteAccount } from '@/components/delete-account'
-import { Documents } from '@/components/documents'
+import { Workspace } from '@/components/workspace'
 
 function App() {
   return (
-    <div className="mx-auto flex min-h-svh max-w-2xl flex-col gap-8 p-6">
+    <div className="mx-auto flex min-h-svh max-w-3xl flex-col gap-8 p-6">
       <header className="flex items-center justify-between">
         <h1 className="font-heading text-2xl font-semibold">Fortsite</h1>
         <Show when="signed-in">
@@ -28,10 +27,7 @@ function App() {
       </Show>
 
       <Show when="signed-in">
-        <main className="flex flex-col gap-8">
-          <Documents />
-          <DeleteAccount />
-        </main>
+        <Workspace />
       </Show>
     </div>
   )

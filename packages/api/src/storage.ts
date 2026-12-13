@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import {
   DeleteObjectsCommand,
@@ -14,6 +14,8 @@ export const SIGNED_URL_SECONDS = 5 * 60;
 
 export type FileStorage = {
   put(key: string, file: File): Promise<void>;
+  /** Reads a file's bytes, such as to send an exam to the AI. */
+  get(key: string): Promise<Uint8Array>;
   /** A short-lived link to read one file. */
   signedUrl(key: string): Promise<string>;
   delete(key: string): Promise<void>;
@@ -34,6 +36,11 @@ export function createS3Storage(bucketName: string): FileStorage {
           ContentType: file.type,
         }),
       );
+    },
+    async get(key) {
+      const res = await s3.send(new GetObjectCommand({ Bucket: bucketName, Key: key }));
+      if (!res.Body) throw new Error("File is empty");
+      return res.Body.transformToByteArray();
     },
     signedUrl(key) {
       return getSignedUrl(s3, new GetObjectCommand({ Bucket: bucketName, Key: key }), {
@@ -74,6 +81,9 @@ export function createLocalStorage(rootDir: string): FileStorage {
       const path = pathFor(key);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, Buffer.from(await file.arrayBuffer()));
+    },
+    async get(key) {
+      return new Uint8Array(await readFile(pathFor(key)));
     },
     async signedUrl(key) {
       return `file://${pathFor(key)}`;

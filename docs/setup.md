@@ -31,7 +31,18 @@ Open each new file in an editor and replace the placeholder:
 | File | Line |
 | --- | --- |
 | `packages/api/.env` | `CLERK_SECRET_KEY=sk_test_…` |
+| `packages/api/.env` | `ANTHROPIC_API_KEY=sk-ant-…` (optional, see below) |
 | `packages/frontend/.env.local` | `VITE_CLERK_PUBLISHABLE_KEY=pk_test_…` |
+
+### Get an Anthropic API key (for splitting exams)
+
+The AI that splits exams into questions uses the Claude API, which is billed separately from a Claude.ai subscription. Without a key, the app runs but the **Split into questions** button returns an error.
+
+1. Sign in at [platform.claude.com](https://platform.claude.com) and add a small amount of credit under **Billing**. Setting a monthly spend limit there is a good idea.
+2. Under **API keys**, create a key named "Fortsite". It starts with `sk-ant-` and is shown once. Treat it like a password.
+3. Put it in `packages/api/.env` as `ANTHROPIC_API_KEY=…`.
+
+Splitting one exam costs roughly 30 to 60 cents with Claude Opus 5.5, depending on its length. That's an estimate; the Console's usage page shows the real figure.
 
 Check that Git ignores both files. Neither should appear in `git status`.
 
@@ -83,6 +94,7 @@ SST stores secrets encrypted in your AWS account, separately for each stage.
 bunx sst secret set DatabaseUrl 'postgresql://…'
 bunx sst secret set ClerkSecretKey sk_test_…
 bunx sst secret set ClerkPublishableKey pk_test_…
+bunx sst secret set AnthropicApiKey sk-ant-…
 ```
 
 ### Create the tables and deploy
@@ -91,6 +103,8 @@ bunx sst secret set ClerkPublishableKey pk_test_…
 bun run deploy
 bun run db:migrate
 ```
+
+Run `bun run db:migrate` again after any deploy that adds a file to `packages/api/drizzle/`, such as the question bank tables.
 
 The first deploy takes 5 to 10 minutes. It ends by printing `Frontend` (the site), `Api` and `ExamFiles` (the bucket). Open the `Frontend` URL and sign in.
 

@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
-import { useApi, type DocumentKind, type StudyDocument } from '@/lib/api'
+import { inputClass } from '@/components/form'
+import { json, useApi, type Course, type DocumentKind, type StudyDocument } from '@/lib/api'
 
 const KINDS: { value: DocumentKind; label: string }[] = [
   { value: 'exam', label: 'Past exam' },
@@ -11,26 +12,73 @@ const KINDS: { value: DocumentKind; label: string }[] = [
 ]
 const kindLabel = (kind: DocumentKind) => KINDS.find((k) => k.value === kind)?.label ?? kind
 
-const inputClass =
-  'h-8 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50'
+/** Types the AI can read. HEIC photos need converting to JPEG first. */
+const SPLITTABLE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp'])
+const POLL_MS = 5000
 
-export function Documents() {
+export function Documents({
+  course,
+  courses,
+  onReview,
+  onSkillsChanged,
+}: {
+  course: Course
+  courses: Course[]
+  onReview: (documentId: string) => void
+  onSkillsChanged: () => void
+}) {
   const api = useApi()
-  const [documents, setDocuments] = useState<StudyDocument[] | null>(null)
+  const [allDocuments, setDocuments] = useState<StudyDocument[] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const wasRunning = useRef(new Set<string>())
 
   const load = useCallback(async () => {
     try {
       const { documents } = await api<{ documents: StudyDocument[] }>('/documents')
       setDocuments(documents)
+      // When a split finishes, the AI may have added skills to the course.
+      const running = new Set(documents.filter((d) => d.extractionStatus === 'running').map((d) => d.id))
+      if ([...wasRunning.current].some((id) => !running.has(id))) onSkillsChanged()
+      wasRunning.current = running
     } catch (err) {
       setError((err as Error).message)
     }
-  }, [api])
+  }, [api, onSkillsChanged])
 
   useEffect(() => {
     load()
   }, [load])
+
+  // While the AI is working on a document, check on it every few seconds.
+  const anyRunning = allDocuments?.some((d) => d.extractionStatus === 'running')
+  useEffect(() => {
+    if (!anyRunning) return
+    const timer = setInterval(load, POLL_MS)
+    return () => clearInterval(timer)
+  }, [anyRunning, load])
+
+  const documents = allDocuments?.filter((d) => d.courseId === course.id) ?? null
+  const unfiled = allDocuments?.filter((d) => !d.courseId || !courses.some((c) => c.id === d.courseId)) ?? []
+
+  async function split(doc: StudyDocument) {
+    setError(null)
+    setDocuments((docs) => docs?.map((d) => (d.id === doc.id ? { ...d, extractionStatus: 'running' } : d)) ?? null)
+    wasRunning.current.add(doc.id)
+    // This request can take minutes. Polling shows progress meanwhile.
+    api(`/documents/${doc.id}/extract`, { method: 'POST' })
+      .catch((err) => setError((err as Error).message))
+      .finally(load)
+  }
+
+  async function moveHere(doc: StudyDocument) {
+    setError(null)
+    try {
+      await api(`/documents/${doc.id}`, json('PATCH', { courseId: course.id }))
+      await load()
+    } catch (err) {
+      setError((err as Error).message)
+    }
+  }
 
   async function open(id: string) {
     setError(null)
@@ -58,16 +106,19 @@ export function Documents() {
 
   return (
     <div className="flex flex-col gap-8">
-      <UploadForm onUploaded={load} />
+      <UploadForm courseId={course.id} onUploaded={load} />
 
       <section className="flex flex-col gap-3">
-        <h2 className="font-heading text-lg font-semibold">Your files</h2>
-        <p className="text-sm text-muted-foreground">Only you can see these.</p>
+        <h2 className="font-heading text-lg font-semibold">Files for {course.name}</h2>
+        <p className="text-sm text-muted-foreground">
+          Only you can see these. Use <strong>Split into questions</strong> to have the AI pull out each question, its
+          solution steps and the skills it uses. It takes a minute or two per exam. Then review what it found.
+        </p>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {documents === null ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
         ) : documents.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No files yet. Upload a past exam to start.</p>
+          <p className="text-sm text-muted-foreground">No files in this course yet. Upload a past exam to start.</p>
         ) : (
           <ul className="divide-y rounded-lg border">
             {documents.map((doc) => (
@@ -78,8 +129,23 @@ export function Documents() {
                     {kindLabel(doc.kind)}
                     {doc.year ? ` · ${doc.year}` : ''} · {(doc.sizeBytes / 1024).toFixed(0)} KB
                   </p>
+                  <SplitStatus doc={doc} />
                 </div>
-                <div className="flex shrink-0 gap-2">
+                <div className="flex shrink-0 flex-wrap justify-end gap-2">
+                  {doc.extractionStatus === 'done' && (
+                    <Button size="sm" onClick={() => onReview(doc.id)}>
+                      Review questions
+                    </Button>
+                  )}
+                  {SPLITTABLE.has(doc.contentType) && doc.extractionStatus !== 'running' && (
+                    <Button
+                      variant={doc.extractionStatus === 'done' ? 'outline' : 'default'}
+                      size="sm"
+                      onClick={() => split(doc)}
+                    >
+                      {doc.extractionStatus === 'idle' ? 'Split into questions' : 'Split again'}
+                    </Button>
+                  )}
                   <Button variant="outline" size="sm" onClick={() => open(doc.id)}>
                     Open
                   </Button>
@@ -92,11 +158,45 @@ export function Documents() {
           </ul>
         )}
       </section>
+
+      {unfiled.length > 0 && (
+        <section className="flex flex-col gap-3">
+          <h2 className="font-heading text-lg font-semibold">Files not in a course</h2>
+          <ul className="divide-y rounded-lg border">
+            {unfiled.map((doc) => (
+              <li key={doc.id} className="flex items-center justify-between gap-3 p-3">
+                <p className="min-w-0 truncate font-medium">{doc.title}</p>
+                <div className="flex shrink-0 gap-2">
+                  <Button variant="outline" size="sm" onClick={() => moveHere(doc)}>
+                    Move to {course.name}
+                  </Button>
+                  <Button variant="destructive" size="sm" onClick={() => remove(doc)}>
+                    Delete
+                  </Button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
     </div>
   )
 }
 
-function UploadForm({ onUploaded }: { onUploaded: () => void }) {
+function SplitStatus({ doc }: { doc: StudyDocument }) {
+  if (doc.extractionStatus === 'running') {
+    return <p className="mt-1 text-xs font-medium">Splitting into questions… this can take a few minutes.</p>
+  }
+  if (doc.extractionStatus === 'failed') {
+    return <p className="mt-1 text-xs text-destructive">Couldn't split: {doc.extractionError}</p>
+  }
+  if (doc.extractionStatus === 'idle' && !SPLITTABLE.has(doc.contentType)) {
+    return <p className="mt-1 text-xs text-muted-foreground">HEIC photos can't be split yet. Upload a JPEG instead.</p>
+  }
+  return null
+}
+
+function UploadForm({ courseId, onUploaded }: { courseId: string; onUploaded: () => void }) {
   const api = useApi()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -120,6 +220,7 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
   return (
     <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border p-4">
       <h2 className="font-heading text-lg font-semibold">Upload an exam or course file</h2>
+      <input type="hidden" name="courseId" value={courseId} />
       <label className="flex flex-col gap-1 text-sm">
         File (PDF or photo, up to 4 MB)
         <input

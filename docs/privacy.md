@@ -12,6 +12,7 @@ This page describes how the app is built today. It is a design commitment, not a
 | Clerk user ID | App database (`users` table) | The app, to know who is asking |
 | Uploaded exams, syllabi, rubrics | Private S3 bucket | The uploader only |
 | Upload details (title, kind, year, size) | App database (`documents` table) | The uploader only |
+| Courses, skills, questions and solution steps | App database | The student who created them |
 
 Planned data (photos of handwritten work, typed notes, attempts, mastery, review history) will follow the same rule: private to the student, never shown to others, never ranked against other students.
 
@@ -24,7 +25,8 @@ Planned data (photos of handwritten work, typed notes, attempts, mastery, review
 - **No passwords.** Sign-in is handled entirely by Clerk.
 - **Delete everything.** "Delete my data" removes the student's files, database rows and Clerk account in one step.
 - **Logs never contain tokens or keys.** When a sign-in is rejected, only the reason is logged.
-- **Only what's needed leaves the app.** When AI features arrive, questions and student work will be sent without names or emails. Anthropic's [commercial terms](https://www.anthropic.com/legal/commercial-terms) currently say API inputs and outputs aren't used for training, and that will be rechecked before launch.
+- **Only what's needed goes to the AI.** Splitting an exam sends Anthropic's Claude API the file itself, the course name and the course's skill names. No user ID, name or email is sent. The file goes as-is, so anything printed on it (such as a name on a graded exam) is part of what Claude reads; the AI is told never to copy names, IDs or signatures into its output. Anthropic's [commercial terms](https://www.anthropic.com/legal/commercial-terms) currently say API inputs and outputs aren't used for training, and that will be rechecked before launch.
+- **The AI only runs when asked.** Nothing is sent to Claude until the student presses "Split into questions" on a file.
 
 ## Planned
 

@@ -2,6 +2,26 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-13: Claude Opus 5.5 with structured output splits exams
+**Options:** Claude Opus 5.5, a cheaper Claude model, a separate OCR step first.
+**Why:** Claude reads PDFs and photos directly, including math and diagrams, so no separate OCR step is needed. The answer is checked against a JSON schema, so the API never has to guess at free text. Opus 5.5 was chosen for accuracy on proofs, since a wrong solution or skill tag teaches the wrong thing. It costs roughly 30 to 60 cents per exam; a cheaper model can be tried later by changing one line in `extract.ts` and comparing results on the same exams. If the model declines a request, the API's server-side fallback retries it on another model.
+
+### 2026-12-13: The AI's questions are drafts until the student reviews them
+**Why:** The AI will sometimes split a question wrongly, write a flawed step or pick the wrong skill. Keeping a draft or reviewed status on each question means later milestones can practice only reviewed questions, and re-running the AI never overwrites work the student has already checked.
+
+### 2026-12-13: Splitting waits inside the API request, and the browser polls
+**Options:** wait inside the request; a background job (a queue or a second Lambda).
+**Why:** It's the least machinery for one student. Lambda function URLs allow up to 15 minutes, and an exam takes 1 to 3. The database records `running`, `done` or `failed`, so the page shows progress and survives a refresh. If many students upload at once, or exams get long, this moves to a background job.
+
+### 2026-12-13: Courses and skill graphs are private to each student for now
+**Why:** The build plan treats course content as shareable, but sharing past exams needs opt-in and respect for course policies. Starting private keeps the privacy rule simple ("only you see your data") and every query filters by owner. Shared banks can copy or link reviewed questions later.
+
+### 2026-12-13: Start each course from a starter skill graph
+**Why:** If the AI invented every skill from scratch, two exams would produce near-duplicates ("Induction" and "Proof by induction"). Giving it a starter graph (26 CS103 skills in 6 pyramid layers, from the course's public topic list) and asking it to reuse those names keeps tags consistent across exams. It can still add skills, marked "AI", and the student can edit any of them.
+
+### 2026-12-13: Decoy outline lines are stored as steps
+**Why:** The outlining stage (milestone 3) shows the real steps shuffled with a few wrong ones. Storing decoys in the same `steps` table, marked `is_decoy`, means the outline bank comes straight from one table with nothing to keep in sync.
+
 ### 2026-12-13: Sign in to AWS with `aws login`, not IAM Identity Center
 **Why:** On this account type, enabling Identity Center permanently converts the account into an organization management account, which a one-person project doesn't need. `aws login` gives temporary credentials using the normal console sign-in. A small `credential_process` profile bridges it for SST. See [setup](setup.md#sign-your-computer-in-to-aws).
 
