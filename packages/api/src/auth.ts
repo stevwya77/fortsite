@@ -23,17 +23,23 @@ export function createClerkAuth({ secretKey: rawKey, authorizedParties }: ClerkO
 
   return {
     async verify(token) {
-      const { data, errors } = await verifyToken(token, {
-        secretKey,
-        authorizedParties: authorizedParties?.length ? authorizedParties : undefined,
-      });
-      if (errors) {
+      // verifyToken returns the token's claims, and throws if the token is
+      // missing, expired, forged or from another Clerk instance.
+      let payload;
+      try {
+        payload = await verifyToken(token, {
+          secretKey,
+          authorizedParties: authorizedParties?.length ? authorizedParties : undefined,
+        });
+      } catch (err) {
         // Logs why, never the token itself, so sign-in problems can be diagnosed.
-        console.warn(`Sign-in token rejected: ${(errors as unknown as Error[]).map((e) => e.message).join("; ")}`);
+        console.warn(`Sign-in token rejected: ${err instanceof Error ? err.message : String(err)}`);
         return null;
       }
-      const sub = (data as { sub?: unknown } | undefined)?.sub;
-      return typeof sub === "string" && sub ? sub : null;
+      const sub = payload.sub;
+      if (typeof sub === "string" && sub) return sub;
+      console.warn("Sign-in token has no user ID (sub)");
+      return null;
     },
     async deleteAccount(authUserId) {
       await clerk.users.deleteUser(authUserId);
