@@ -1,8 +1,14 @@
 import { handle } from "hono/aws-lambda";
 import { Resource } from "sst";
 import { createApp } from "./app";
+import { createClerkAuth } from "./auth";
+import { createPostgresDb } from "./db";
 import { createS3Storage } from "./storage";
 
-const app = createApp(createS3Storage(Resource.ExamFiles.name));
+const app = createApp({
+  db: createPostgresDb(Resource.DatabaseUrl.value),
+  storage: createS3Storage(Resource.ExamFiles.name),
+  auth: createClerkAuth({ secretKey: Resource.ClerkSecretKey.value }),
+});
 
 export const handler = handle(app);
