@@ -40,7 +40,12 @@ export function createApp({ db, storage, auth }: AppDeps) {
   app.use("*", async (c, next) => {
     const header = c.req.header("authorization") ?? "";
     const match = /^Bearer (.+)$/i.exec(header);
-    const authUserId = match?.[1] ? await auth.verify(match[1]).catch(() => null) : null;
+    const authUserId = match?.[1]
+      ? await auth.verify(match[1]).catch((err) => {
+          console.warn("Sign-in check failed:", err instanceof Error ? err.message : err);
+          return null;
+        })
+      : null;
     if (!authUserId) return c.json({ error: "Sign in required" }, 401);
     c.set("authUserId", authUserId);
     await next();

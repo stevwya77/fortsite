@@ -34,13 +34,19 @@ export function useApi() {
   return useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {
       const token = await getToken()
-      if (!token) throw new ApiError('Sign in required', 401)
+      if (!token) throw new ApiError('Your session has no sign-in token yet. Try signing out and back in.', 401)
       const res = await fetch(`${baseUrl}${path}`, {
         ...init,
         headers: { ...init.headers, Authorization: `Bearer ${token}` },
       })
       const body = await res.json().catch(() => ({}))
-      if (!res.ok) throw new ApiError(body.error ?? `Request failed (${res.status})`, res.status)
+      if (!res.ok) {
+        const message =
+          res.status === 401
+            ? 'The server did not accept your sign-in. Check the API terminal for the reason.'
+            : (body.error ?? `Request failed (${res.status})`)
+        throw new ApiError(message, res.status)
+      }
       return body as T
     },
     [getToken],

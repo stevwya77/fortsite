@@ -17,7 +17,8 @@ export type ClerkOptions = {
   authorizedParties?: string[];
 };
 
-export function createClerkAuth({ secretKey, authorizedParties }: ClerkOptions): AuthProvider {
+export function createClerkAuth({ secretKey: rawKey, authorizedParties }: ClerkOptions): AuthProvider {
+  const secretKey = rawKey.trim();
   const clerk = createClerkClient({ secretKey });
 
   return {
@@ -26,8 +27,13 @@ export function createClerkAuth({ secretKey, authorizedParties }: ClerkOptions):
         secretKey,
         authorizedParties: authorizedParties?.length ? authorizedParties : undefined,
       });
+      if (errors) {
+        // Logs why, never the token itself, so sign-in problems can be diagnosed.
+        console.warn(`Sign-in token rejected: ${(errors as unknown as Error[]).map((e) => e.message).join("; ")}`);
+        return null;
+      }
       const sub = (data as { sub?: unknown } | undefined)?.sub;
-      return !errors && typeof sub === "string" && sub ? sub : null;
+      return typeof sub === "string" && sub ? sub : null;
     },
     async deleteAccount(authUserId) {
       await clerk.users.deleteUser(authUserId);
