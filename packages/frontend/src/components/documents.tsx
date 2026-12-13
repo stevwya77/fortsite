@@ -127,7 +127,7 @@ function UploadForm({ onUploaded }: { onUploaded: () => void }) {
           type="file"
           required
           accept="application/pdf,image/png,image/jpeg,image/webp,image/heic"
-          className="text-sm"
+          className="cursor-pointer rounded-lg border border-dashed border-input p-2 text-sm text-muted-foreground file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-border file:bg-secondary file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground hover:bg-muted/50 hover:file:bg-muted"
         />
       </label>
       <div className="grid gap-3 sm:grid-cols-[1fr_10rem_6rem]">
