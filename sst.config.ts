@@ -7,6 +7,10 @@ export default $config({
       removal: input?.stage === "production" ? "retain" : "remove",
       protect: ["production"].includes(input?.stage),
       home: "aws",
+      providers: {
+        // Same region as the Neon database (aws-us-east-1), so API-to-database calls stay fast.
+        aws: { region: "us-east-1" },
+      },
     };
   },
   async run() {
