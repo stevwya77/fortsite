@@ -1,114 +1,57 @@
 # Fortsite
 
-A Bun monorepo for Fortsite — SST v3 on AWS with a Hono API, React frontend, and S3 file storage.
+A study app that breaks exam questions into the small skills behind them, so practice can focus on the exact step a student keeps getting stuck on, like the proof technique inside a CS question or the calculus step inside a physics problem. The design is grounded in learning-science research and favors real retention over streaks and points.
 
-## Stack
+The first course is Stanford CS103.
 
-- **[SST v3](https://sst.dev)** — infrastructure and deployment on AWS
-- **[Bun](https://bun.sh)** — package manager and runtime
-- **[Hono](https://hono.dev)** — API (Lambda)
-- **[React + Vite](https://vite.dev)** — frontend
-- **[Tailwind CSS v4](https://tailwindcss.com)** + **[shadcn/ui](https://ui.shadcn.com)** — UI
-- **[Clerk](https://clerk.com)** — sign-in
-- **[Neon](https://neon.tech) Postgres** + **[Drizzle](https://orm.drizzle.team)** — database (embedded [PGlite](https://pglite.dev) locally)
+## Status
 
-## Local development (no AWS)
+**Milestone 1 of 6 is done:** students can sign in, upload exams and course files that only they can see, and delete all their data. Next up is the question bank, where AI splits an uploaded exam into questions, solution steps and skills. See the [roadmap](docs/architecture.md#roadmap).
 
-Sign-in uses Clerk even locally, so create a free Clerk development instance first, then:
+## Run it locally
+
+You need [Bun](https://bun.sh) and a free [Clerk](https://clerk.com) development app (for sign-in).
 
 ```bash
 bun install
-cp packages/api/.env.example packages/api/.env                  # CLERK_SECRET_KEY
-cp packages/frontend/.env.example packages/frontend/.env.local  # VITE_CLERK_PUBLISHABLE_KEY
+cp packages/api/.env.example packages/api/.env                  # add CLERK_SECRET_KEY
+cp packages/frontend/.env.example packages/frontend/.env.local  # add VITE_CLERK_PUBLISHABLE_KEY
 bun run dev
 ```
 
-The local API uses an embedded Postgres (PGlite) and saves data and uploads under `packages/api/.local/`. The Vite dev server proxies `/api` to the API.
-
-This starts:
-
-- **Frontend** at http://localhost:5173
-- **API** at http://localhost:3000
-
-Run them individually with `bun run dev:frontend` or `bun run dev:api`.
-
-## Testing
+Then open http://localhost:5173. The local API runs on port 3000 with an embedded database, so no AWS is needed. Data is kept in `packages/api/.local/`.
 
 ```bash
-bun run test
+bun run test   # API tests: no network, AWS or Clerk needed
 ```
 
-API tests live in `packages/api/src/app.test.ts` and run with Bun's built-in test runner. They use an in-memory Postgres (PGlite) with the real migrations, plus fake storage and fake sign-in, so they need no AWS, Clerk or network.
+## Docs
 
-## AWS deployment
+- [Setup guide](docs/setup.md): Clerk, Neon, AWS sign-in, secrets, deploying, troubleshooting
+- [Architecture](docs/architecture.md): how the pieces fit, API routes, data model, roadmap
+- [Privacy](docs/privacy.md): what data the app holds and the rules it follows
+- [Decision log](docs/decisions.md): the bigger choices and why they were made
+- [CLAUDE.md](CLAUDE.md): working notes for Claude Code
 
-Requires AWS credentials (`aws configure` or `AWS_PROFILE`). Set the secrets once per stage:
+## Stack
 
-```bash
-bunx sst secret set ClerkSecretKey sk_...
-bunx sst secret set ClerkPublishableKey pk_...
-bunx sst secret set DatabaseUrl 'postgresql://...'   # Neon pooled connection string
-bun run db:migrate                                   # apply migrations to that database
-```
-
-Then:
-
-```bash
-bun run dev:sst     # SST live dev (deploys to your personal stage)
-bun run deploy      # build API + deploy to AWS
-bun run remove      # tear down the stage
-```
+[SST v3](https://sst.dev) on AWS (Lambda, S3, CloudFront) · [Hono](https://hono.dev) API · [React](https://react.dev) + [Vite](https://vite.dev) + [Tailwind](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com) · [Clerk](https://clerk.com) sign-in · [Neon](https://neon.tech) Postgres with [Drizzle](https://orm.drizzle.team) ([PGlite](https://pglite.dev) locally) · [Bun](https://bun.sh)
 
 ## Project structure
 
 ```
 fortsite/
-├── infra/              # SST infrastructure
-│   ├── api.ts          # Hono Lambda + URL
-│   ├── secrets.ts      # Clerk keys, database URL
-│   ├── storage.ts      # S3 bucket (ExamFiles)
-│   └── web.ts          # Static site (frontend)
+├── docs/               # setup, architecture, privacy, decisions
+├── infra/              # SST resources: API, bucket, site, secrets
 ├── packages/
 │   ├── api/            # Hono API → Lambda
-│   │   ├── drizzle/    # SQL migrations (bun run db:generate)
-│   │   └── src/db/     # schema and connections
-│   └── frontend/       # React + Vite app
-├── scripts/
-│   └── dev-local.ts    # runs api + frontend locally
+│   │   ├── drizzle/    # SQL migrations
+│   │   └── src/        # routes (app.ts), auth, storage, db/
+│   └── frontend/       # React site
+├── scripts/dev-local.ts
 └── sst.config.ts
 ```
 
-## Infrastructure
+## License
 
-| Resource | File | Description |
-|---|---|---|
-| `ExamFiles` | `infra/storage.ts` | Private S3 bucket for exam files |
-| `Api` | `infra/api.ts` | Lambda function with a public URL |
-| `Frontend` | `infra/web.ts` | Static site for `packages/frontend` |
-| `ClerkSecretKey`, `ClerkPublishableKey`, `DatabaseUrl` | `infra/secrets.ts` | Per-stage secrets |
-
-Production stages use `removal: "retain"` and are protected from accidental removal.
-
-## API routes
-
-Every route except `/health` needs a Clerk session token (`Authorization: Bearer <token>`) and only touches the signed-in student's data.
-
-- `GET /health` — health check (no sign-in)
-- `GET /me` — the signed-in student (created on first visit)
-- `DELETE /me` — delete all of the student's files, data and Clerk account
-- `GET /documents` — list the student's uploaded files
-- `POST /documents` — upload a PDF or image (multipart: `file`, `title`, `kind`, `year`), up to 4 MB
-- `GET /documents/:id` — one file, with a link that expires in 5 minutes
-- `DELETE /documents/:id` — delete one file
-
-## Privacy
-
-- The database stores only Clerk's user ID; names and emails stay in Clerk.
-- Files are stored under `users/<id>/documents/<id>` in a private bucket, so file names never appear in storage paths.
-- Another student's document returns the same 404 as a missing one.
-- Schema changes: edit `packages/api/src/db/schema.ts`, then `bun run db:generate`.
-
-## Learn more
-
-- [SST docs](https://sst.dev/docs)
-- [Hono AWS Lambda adapter](https://hono.dev/docs/getting-started/aws-lambda)
+[MIT](LICENSE)

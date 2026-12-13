@@ -1,0 +1,41 @@
+# Fortsite: notes for Claude Code
+
+A study app that breaks exam questions into the skills behind them. The first course is Stanford CS103. Read `docs/architecture.md` for how the pieces fit, and `docs/privacy.md` for rules every change must keep.
+
+## Commands
+
+```bash
+bun install
+bun run dev          # local API (:3000) + frontend (:5173). Needs Clerk keys in .env files
+bun run test         # API tests (bun test, embedded Postgres, no network)
+bun run build:api    # bundle the Lambda handler
+(cd packages/frontend && bun run build && bun run lint)
+bun run db:generate  # after editing packages/api/src/db/schema.ts; commit the new SQL file
+```
+
+Before finishing a change, run `bun run test`, a typecheck (`cd packages/api && bunx tsc --noEmit -p .`), and the frontend build.
+
+Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=fortsite` and a current `aws login`. See `docs/setup.md`. Don't deploy unless asked.
+
+## Layout
+
+- `packages/api/src/app.ts`: all routes. `createApp({ db, storage, auth })` takes its dependencies, so tests pass fakes.
+- `packages/api/src/auth.ts`: Clerk token check. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
+- `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request.
+- `infra/`: SST resources and secrets. `sst.config.ts`: app config.
+
+## Rules
+
+- **Every route except `/health` requires sign-in.** New routes go after the auth middleware in `app.ts`. Every query on student data must filter on the signed-in user's ID. Return 404 (not 403) for other people's records.
+- Add a test for each new route, including a second student who must not see the first student's data.
+- Never log tokens, keys, connection strings or file contents. Never put names or emails in the database or in S3 keys.
+- Keep secrets out of the repo. `.env` and `.env.local` are git-ignored, and deployed secrets live in `sst secret`. The repo is public.
+- Schema changes go through `db:generate` migrations. Never edit an applied migration.
+
+## Gotchas
+
+- **AWS region is us-east-2 only.** The account's rules deny Lambda, S3 and SSM in other regions (`explicit deny in a service control policy`). Don't change the region in `sst.config.ts`.
+- **Never enable IAM Identity Center** on this AWS account. It's an irreversible account conversion. Use `aws login` (see `docs/setup.md`).
+- **`verifyToken` from `@clerk/backend` returns the token claims directly and throws on failure.** It does not return `{ data, errors }`. Its TypeScript types are loose, so check the runtime behavior.
+- Uploads go through Lambda, which caps request bodies at about 6 MB, so the app allows 4 MB.
+- The local API logs every request with `(with token)` or `(no token)` and the status code. Use that first when sign-in fails.

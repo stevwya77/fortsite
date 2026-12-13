@@ -10,7 +10,7 @@ import type { FileStorage } from "./storage";
 // so they need no AWS, no Clerk and no network.
 
 const TOKENS: Record<string, string> = {
-  "token-steph": "clerk_steph",
+  "token-alex": "clerk_alex",
   "token-sam": "clerk_sam",
 };
 
@@ -90,8 +90,8 @@ describe("sign-in check", () => {
 
   test("creates the student's row on first visit, once", async () => {
     const { app, as } = setup(db);
-    const first = await body(await app.request("/me", { headers: as("token-steph") }));
-    const again = await body(await app.request("/me", { headers: as("token-steph") }));
+    const first = await body(await app.request("/me", { headers: as("token-alex") }));
+    const again = await body(await app.request("/me", { headers: as("token-alex") }));
     expect(first.user.id).toBe(again.user.id);
   });
 });
@@ -99,8 +99,8 @@ describe("sign-in check", () => {
 describe("uploading documents", () => {
   test("stores the file under the student's own folder", async () => {
     const { upload, files } = setup(db);
-    const res = await upload("token-steph", {
-      file: pdf("Steph Wyatt midterm.pdf"),
+    const res = await upload("token-alex", {
+      file: pdf("Alex Rivera midterm.pdf"),
       title: "CS103 Midterm",
       kind: "exam",
       year: "2025",
@@ -111,25 +111,25 @@ describe("uploading documents", () => {
     expect(document.fileKey).toBeUndefined();
     const [key] = [...files.keys()];
     expect(key).toMatch(/^users\/[0-9a-f-]+\/documents\/[0-9a-f-]+$/);
-    expect(key).not.toContain("Wyatt");
+    expect(key).not.toContain("Rivera");
   });
 
   test("defaults the title to Untitled and the kind to exam", async () => {
     const { upload } = setup(db);
-    const { document } = await body(await upload("token-steph", { file: pdf() }));
+    const { document } = await body(await upload("token-alex", { file: pdf() }));
     expect(document.title).toBe("Untitled");
     expect(document.kind).toBe("exam");
   });
 
   test("rejects a missing file, wrong type, unknown kind, bad year and oversize file", async () => {
     const { upload, files } = setup(db);
-    expect((await upload("token-steph", { title: "x" })).status).toBe(400);
+    expect((await upload("token-alex", { title: "x" })).status).toBe(400);
     const exe = new File(["x"], "a.exe", { type: "application/octet-stream" });
-    expect((await upload("token-steph", { file: exe })).status).toBe(415);
-    expect((await upload("token-steph", { file: pdf(), kind: "diary" })).status).toBe(400);
-    expect((await upload("token-steph", { file: pdf(), year: "twenty" })).status).toBe(400);
+    expect((await upload("token-alex", { file: exe })).status).toBe(415);
+    expect((await upload("token-alex", { file: pdf(), kind: "diary" })).status).toBe(400);
+    expect((await upload("token-alex", { file: pdf(), year: "twenty" })).status).toBe(400);
     const big = new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "big.pdf", { type: "application/pdf" });
-    expect((await upload("token-steph", { file: big })).status).toBe(413);
+    expect((await upload("token-alex", { file: big })).status).toBe(413);
     expect(files.size).toBe(0);
   });
 
@@ -137,7 +137,7 @@ describe("uploading documents", () => {
     const { app, as } = setup(db);
     const res = await app.request("/documents", {
       method: "POST",
-      headers: { ...as("token-steph"), "content-type": "application/json" },
+      headers: { ...as("token-alex"), "content-type": "application/json" },
       body: JSON.stringify({ fileUrl: "https://example.test/final.pdf" }),
     });
     expect(res.status).toBe(415);
@@ -147,20 +147,20 @@ describe("uploading documents", () => {
 describe("privacy between students", () => {
   test("each student sees only their own documents", async () => {
     const { app, as, upload } = setup(db);
-    await upload("token-steph", { file: pdf(), title: "Steph's exam" });
+    await upload("token-alex", { file: pdf(), title: "Alex's exam" });
     await upload("token-sam", { file: pdf(), title: "Sam's exam" });
 
-    const steph = await body(await app.request("/documents", { headers: as("token-steph") }));
-    expect(steph.documents.map((d: any) => d.title)).toEqual(["Steph's exam"]);
+    const alex = await body(await app.request("/documents", { headers: as("token-alex") }));
+    expect(alex.documents.map((d: any) => d.title)).toEqual(["Alex's exam"]);
     const sam = await body(await app.request("/documents", { headers: as("token-sam") }));
     expect(sam.documents.map((d: any) => d.title)).toEqual(["Sam's exam"]);
   });
 
   test("owner gets a short-lived link; others get 404", async () => {
     const { app, as, upload } = setup(db);
-    const { document } = await body(await upload("token-steph", { file: pdf() }));
+    const { document } = await body(await upload("token-alex", { file: pdf() }));
 
-    const mine = await app.request(`/documents/${document.id}`, { headers: as("token-steph") });
+    const mine = await app.request(`/documents/${document.id}`, { headers: as("token-alex") });
     expect(mine.status).toBe(200);
     expect((await body(mine)).document.fileUrl).toContain("expires=300");
 
@@ -172,31 +172,31 @@ describe("privacy between students", () => {
 
   test("owner can delete a document and its file", async () => {
     const { app, as, upload, files } = setup(db);
-    const { document } = await body(await upload("token-steph", { file: pdf() }));
-    const res = await app.request(`/documents/${document.id}`, { method: "DELETE", headers: as("token-steph") });
+    const { document } = await body(await upload("token-alex", { file: pdf() }));
+    const res = await app.request(`/documents/${document.id}`, { method: "DELETE", headers: as("token-alex") });
     expect(res.status).toBe(200);
     expect(files.size).toBe(0);
-    const list = await body(await app.request("/documents", { headers: as("token-steph") }));
+    const list = await body(await app.request("/documents", { headers: as("token-alex") }));
     expect(list.documents).toHaveLength(0);
   });
 
   test("deleting my account removes my files, rows and sign-in account, and nobody else's", async () => {
     const { app, as, upload, files, deletedAccounts } = setup(db);
-    await upload("token-steph", { file: pdf() });
-    await upload("token-steph", { file: pdf() });
+    await upload("token-alex", { file: pdf() });
+    await upload("token-alex", { file: pdf() });
     await upload("token-sam", { file: pdf() });
 
-    const res = await app.request("/me", { method: "DELETE", headers: as("token-steph") });
+    const res = await app.request("/me", { method: "DELETE", headers: as("token-alex") });
     expect(res.status).toBe(200);
     expect(files.size).toBe(1);
-    expect(deletedAccounts).toEqual(["clerk_steph"]);
+    expect(deletedAccounts).toEqual(["clerk_alex"]);
     const sam = await body(await app.request("/documents", { headers: as("token-sam") }));
     expect(sam.documents).toHaveLength(1);
   });
 
   test("a malformed id is a 404, not an error", async () => {
     const { app, as } = setup(db);
-    const res = await app.request("/documents/not-a-uuid", { headers: as("token-steph") });
+    const res = await app.request("/documents/not-a-uuid", { headers: as("token-alex") });
     expect(res.status).toBe(404);
   });
 });
