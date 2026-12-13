@@ -5,6 +5,9 @@ export const secrets = {
   clerkPublishableKey: new sst.Secret("ClerkPublishableKey"),
   // Neon dashboard → Connect → pooled connection string.
   databaseUrl: new sst.Secret("DatabaseUrl"),
-  // Claude Console → API keys. Used to split exams into questions.
-  anthropicApiKey: new sst.Secret("AnthropicApiKey"),
+  // AI for splitting exams. Set one; the empty default means "not used".
+  // Claude Console → API keys (paid). Preferred when set.
+  anthropicApiKey: new sst.Secret("AnthropicApiKey", ""),
+  // Google AI Studio → Get API key (free tier).
+  geminiApiKey: new sst.Secret("GeminiApiKey", ""),
 };

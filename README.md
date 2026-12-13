@@ -14,14 +14,14 @@ You need [Bun](https://bun.sh) and a free [Clerk](https://clerk.com) development
 
 ```bash
 bun install
-cp packages/api/.env.example packages/api/.env                  # add CLERK_SECRET_KEY (and ANTHROPIC_API_KEY for the AI)
+cp packages/api/.env.example packages/api/.env                  # add CLERK_SECRET_KEY, and GEMINI_API_KEY (free) for the AI
 cp packages/frontend/.env.example packages/frontend/.env.local  # add VITE_CLERK_PUBLISHABLE_KEY
 bun run dev
 ```
 
 Then open http://localhost:5173. The local API runs on port 3000 with an embedded database, so no AWS is needed. Data is kept in `packages/api/.local/`.
 
-Without an Anthropic API key everything works except splitting exams into questions.
+Without an AI key everything works except splitting exams into questions. The app uses Google's free Gemini tier for now and switches to Claude when `ANTHROPIC_API_KEY` is set.
 
 ```bash
 bun run test   # API tests: no network, AWS, Clerk or AI needed
@@ -37,7 +37,7 @@ bun run test   # API tests: no network, AWS, Clerk or AI needed
 
 ## Stack
 
-[SST v3](https://sst.dev) on AWS (Lambda, S3, CloudFront) · [Hono](https://hono.dev) API · [React](https://react.dev) + [Vite](https://vite.dev) + [Tailwind](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com) · [Clerk](https://clerk.com) sign-in · [Neon](https://neon.tech) Postgres with [Drizzle](https://orm.drizzle.team) ([PGlite](https://pglite.dev) locally) · [Claude API](https://platform.claude.com) · [Bun](https://bun.sh)
+[SST v3](https://sst.dev) on AWS (Lambda, S3, CloudFront) · [Hono](https://hono.dev) API · [React](https://react.dev) + [Vite](https://vite.dev) + [Tailwind](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com) · [Clerk](https://clerk.com) sign-in · [Neon](https://neon.tech) Postgres with [Drizzle](https://orm.drizzle.team) ([PGlite](https://pglite.dev) locally) · [Gemini API](https://ai.google.dev) (free tier, for now) / [Claude API](https://platform.claude.com) · [Bun](https://bun.sh)
 
 ## Project structure
 

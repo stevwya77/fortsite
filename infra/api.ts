@@ -16,7 +16,7 @@ export const api = new sst.aws.Function("Api", {
   // Splitting an exam with the AI can take several minutes, and the request
   // waits for it. Function URLs allow up to 15 minutes.
   timeout: "10 minutes",
-  link: [bucket, secrets.clerkSecretKey, secrets.databaseUrl, secrets.anthropicApiKey],
+  link: [bucket, secrets.clerkSecretKey, secrets.databaseUrl, secrets.anthropicApiKey, secrets.geminiApiKey],
   nodejs: {
     install: ["@aws-sdk/client-s3", "@aws-sdk/s3-request-presigner"],
   },

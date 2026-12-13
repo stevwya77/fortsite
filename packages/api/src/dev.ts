@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createApp } from "./app";
 import { createClerkAuth } from "./auth";
 import { createLocalDb } from "./db/local";
-import { createClaudeExtractor } from "./extract";
+import { createExtractor } from "./extract";
 import { createLocalStorage } from "./storage";
 
 const secretKey = process.env.CLERK_SECRET_KEY;
@@ -14,9 +14,11 @@ if (!secretKey) {
   process.exit(1);
 }
 
-// Optional: without it, everything works except splitting exams into questions.
-const anthropicKey = process.env.ANTHROPIC_API_KEY?.trim();
-if (!anthropicKey) console.warn("No ANTHROPIC_API_KEY in packages/api/.env, so splitting exams is turned off.");
+// Optional: without an AI key, everything works except splitting exams into questions.
+// Claude is used if ANTHROPIC_API_KEY is set, otherwise Gemini's free tier if GEMINI_API_KEY is.
+const extractor = createExtractor({ anthropic: process.env.ANTHROPIC_API_KEY, gemini: process.env.GEMINI_API_KEY });
+if (!extractor) console.warn("No ANTHROPIC_API_KEY or GEMINI_API_KEY in packages/api/.env, so splitting exams is turned off.");
+else console.log(`Splitting exams with ${process.env.ANTHROPIC_API_KEY?.trim() ? "Claude" : "Gemini (free tier)"}`);
 
 const port = Number(process.env.PORT ?? 3000);
 const localDir = join(import.meta.dir, "..", ".local");
@@ -24,7 +26,7 @@ const app = createApp({
   db: await createLocalDb(join(localDir, "db")),
   storage: createLocalStorage(join(localDir, "uploads")),
   auth: createClerkAuth({ secretKey }),
-  extractor: anthropicKey ? createClaudeExtractor(anthropicKey) : null,
+  extractor,
 });
 
 console.log(`Local API running at http://localhost:${port}`);

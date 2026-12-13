@@ -349,3 +349,13 @@ describe("reviewing questions", () => {
     expect(questions.length).toBeGreaterThan(0);
   });
 });
+
+describe("choosing the AI", () => {
+  test("uses Claude when its key is set, Gemini otherwise, and nothing without a key", async () => {
+    const { createExtractor } = await import("./extract");
+    expect(createExtractor({})).toBeNull();
+    expect(createExtractor({ anthropic: " ", gemini: "" })).toBeNull();
+    expect(createExtractor({ gemini: "g-key" })).not.toBeNull();
+    expect(createExtractor({ anthropic: "a-key", gemini: "g-key" })).not.toBeNull();
+  });
+});

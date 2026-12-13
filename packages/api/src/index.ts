@@ -3,14 +3,17 @@ import { Resource } from "sst";
 import { createApp } from "./app";
 import { createClerkAuth } from "./auth";
 import { createPostgresDb } from "./db";
-import { createClaudeExtractor } from "./extract";
+import { createExtractor } from "./extract";
 import { createS3Storage } from "./storage";
 
 const app = createApp({
   db: createPostgresDb(Resource.DatabaseUrl.value),
   storage: createS3Storage(Resource.ExamFiles.name),
   auth: createClerkAuth({ secretKey: Resource.ClerkSecretKey.value }),
-  extractor: createClaudeExtractor(Resource.AnthropicApiKey.value),
+  extractor: createExtractor({
+    anthropic: Resource.AnthropicApiKey.value,
+    gemini: Resource.GeminiApiKey.value,
+  }),
 });
 
 export const handler = handle(app);

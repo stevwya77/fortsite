@@ -2,6 +2,10 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-13: Use Gemini's free tier until the app is worth paying for
+**Options:** Gemini 3.8 Flash free tier, Claude (paid), free text-only models (Groq, OpenRouter).
+**Why:** Steph doesn't want to pay while the app is just starting. Gemini's free tier is the most widely used free option that reads PDFs and photos directly, math included; the free text-only services can't read exam files. The trade-off is privacy: Google says free-tier content is used to improve its products. That's acceptable for one developer testing with blank exams, and the app must switch to a paid AI before anyone else uses it. Both are behind the same interface, so switching is setting `AnthropicApiKey`; Claude wins when both keys are set.
+
 ### 2026-12-13: Claude Opus 5.5 with structured output splits exams
 **Options:** Claude Opus 5.5, a cheaper Claude model, a separate OCR step first.
 **Why:** Claude reads PDFs and photos directly, including math and diagrams, so no separate OCR step is needed. The answer is checked against a JSON schema, so the API never has to guess at free text. Opus 5.5 was chosen for accuracy on proofs, since a wrong solution or skill tag teaches the wrong thing. It costs roughly 30 to 60 cents per exam; a cheaper model can be tried later by changing one line in `extract.ts` and comparing results on the same exams. If the model declines a request, the API's server-side fallback retries it on another model.

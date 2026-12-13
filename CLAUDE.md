@@ -20,7 +20,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 ## Layout
 
 - `packages/api/src/app.ts`: all routes. `createApp({ db, storage, auth })` takes its dependencies, so tests pass fakes.
-- `packages/api/src/extract.ts`: the Claude call that splits an exam into questions, steps and skills (structured output). `createApp` takes it as `extractor`, so tests use a fake. `src/starter-skills.ts`: the CS103 starter skill graph.
+- `packages/api/src/extract.ts`: the AI call that splits an exam into questions, steps and skills (structured output). `createExtractor` uses Claude if `ANTHROPIC_API_KEY` is set, else Gemini's free tier if `GEMINI_API_KEY` is. `createApp` takes it as `extractor`, so tests use a fake. `src/starter-skills.ts`: the CS103 starter skill graph.
 - `packages/api/src/auth.ts`: Clerk token check. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
 - `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request.
 - `infra/`: SST resources and secrets. `sst.config.ts`: app config.

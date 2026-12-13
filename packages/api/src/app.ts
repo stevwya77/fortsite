@@ -421,7 +421,7 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
   app.post("/documents/:id/extract", async (c) => {
     const doc = await ownedDocument(c.get("authUserId"), c.req.param("id"));
     if (!doc) return c.json({ error: "Not found" }, 404);
-    if (!extractor) return c.json({ error: "The AI isn't set up on this server (no Anthropic API key)" }, 503);
+    if (!extractor) return c.json({ error: "The AI isn't set up on this server (no AI key)" }, 503);
     if (!doc.courseId) return c.json({ error: "Choose a course for this document first" }, 400);
     if (!EXTRACTABLE_TYPES.has(doc.contentType)) {
       return c.json({ error: "This file type can't be read yet. Upload a PDF, PNG, JPEG or WebP." }, 415);

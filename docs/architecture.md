@@ -1,6 +1,6 @@
 # Architecture
 
-Fortsite is a small web app: a React site in the browser, one API function on AWS Lambda, a Postgres database at Neon, a private S3 bucket for files, Clerk for sign-in, and the Claude API for reading exams. Everything the browser does goes through the API, which is where the privacy rules are enforced.
+Fortsite is a small web app: a React site in the browser, one API function on AWS Lambda, a Postgres database at Neon, a private S3 bucket for files, Clerk for sign-in, and an AI for reading exams: Google's Gemini on its free tier for now, Claude once there's a paid key. Everything the browser does goes through the API, which is where the privacy rules are enforced.
 
 ```mermaid
 flowchart LR
@@ -9,7 +9,7 @@ flowchart LR
   API["API<br/>Hono on AWS Lambda"]
   DB[("Neon Postgres<br/>users, documents, question bank")]
   S3[("S3 bucket<br/>uploaded files")]
-  AI["Claude API<br/>splits exams into questions"]
+  AI["Gemini (free) or Claude<br/>splits exams into questions"]
 
   Browser -- "sign in" --> Clerk
   Browser -- "requests + sign-in token" --> API
@@ -31,7 +31,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `ClerkProvider` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
-| AI | Claude API (Claude Opus 5.5) | Anthropic | `packages/api/src/extract.ts` |
+| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/extract.ts` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
 Locally, the same API runs with an embedded Postgres (PGlite) and saves files to a folder, so only Clerk and the AI need the internet. The tests use the same embedded Postgres with fake sign-in, fake storage and a fake AI, so they need no network at all.
@@ -74,8 +74,8 @@ Uploads are capped at 4 MB because Lambda limits request size. Larger files will
 ## Splitting an exam into questions
 
 1. The student picks **Split into questions** on an upload that belongs to a course.
-2. The API marks the upload `running`, reads the file from S3 and sends it to Claude with the course name and its current skill names. Nothing about the student goes with it.
-3. Claude returns structured JSON (checked against a schema): each question's text, points and topic; 2 to 8 solution steps, each with an outline line, the full work and 1 to 3 skill names; and 2 or 3 decoy outline lines. It reuses existing skills where it can and proposes new ones with a layer and prerequisites.
+2. The API marks the upload `running`, reads the file from S3 and sends it to the AI with the course name and its current skill names. Nothing about the student goes with it.
+3. The AI returns structured JSON (checked against a schema): each question's text, points and topic; 2 to 8 solution steps, each with an outline line, the full work and 1 to 3 skill names; and 2 or 3 decoy outline lines. It reuses existing skills where it can and proposes new ones with a layer and prerequisites.
 4. The API saves everything as **draft** questions and marks the upload `done` (or `failed`, with a message safe to show).
 5. The student reviews each question: **Looks right** marks it reviewed, **Edit** fixes the text, reorders steps, changes skill tags or decoys.
 
