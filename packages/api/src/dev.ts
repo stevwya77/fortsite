@@ -24,4 +24,13 @@ const app = createApp({
 console.log(`Local API running at http://localhost:${port}`);
 console.log(`Data saved under ${localDir}`);
 
-Bun.serve({ port, fetch: app.fetch });
+Bun.serve({
+  port,
+  // Logs each request (never the token) so local sign-in problems are easy to trace.
+  fetch: async (req) => {
+    const res = await app.fetch(req);
+    const auth = req.headers.get("authorization") ? "with token" : "no token";
+    console.log(`${req.method} ${new URL(req.url).pathname} (${auth}) -> ${res.status}`);
+    return res;
+  },
+});

@@ -46,7 +46,10 @@ export function createApp({ db, storage, auth }: AppDeps) {
           return null;
         })
       : null;
-    if (!authUserId) return c.json({ error: "Sign in required" }, 401);
+    if (!authUserId) {
+      if (!match?.[1]) console.warn(`Sign-in missing: ${c.req.method} ${c.req.path} had no Bearer token`);
+      return c.json({ error: "Sign in required" }, 401);
+    }
     c.set("authUserId", authUserId);
     await next();
   });
