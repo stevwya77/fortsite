@@ -8,8 +8,10 @@ export default $config({
       protect: ["production"].includes(input?.stage),
       home: "aws",
       providers: {
-        // Same region as the Neon database (aws-us-east-1), so API-to-database calls stay fast.
-        aws: { region: "us-east-1" },
+        // This AWS account (the simplified "new AWS experience") only allows regional
+        // services like Lambda, S3 and SSM in the region chosen at sign-up, us-east-2.
+        // us-east-1 is limited to global services such as CloudFront and IAM.
+        aws: { region: "us-east-2" },
       },
     };
   },
