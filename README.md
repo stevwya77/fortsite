@@ -6,7 +6,7 @@ The first course is Stanford CS103.
 
 ## Status
 
-**Milestone 1 of 6 is done:** students can sign in, upload exams and course files that only they can see, and delete all their data. Next up is the question bank, where AI splits an uploaded exam into questions, solution steps and skills. See the [roadmap](docs/architecture.md#roadmap).
+**Milestones 1 and 2 of 6 are done.** Students sign in, upload exams that only they can see, and have the AI split each exam into questions, solution steps and the skills each step uses. They review and correct what the AI found, and browse the question bank by skill. Next up is the solving flow. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Run it locally
 
@@ -14,15 +14,17 @@ You need [Bun](https://bun.sh) and a free [Clerk](https://clerk.com) development
 
 ```bash
 bun install
-cp packages/api/.env.example packages/api/.env                  # add CLERK_SECRET_KEY
+cp packages/api/.env.example packages/api/.env                  # add CLERK_SECRET_KEY, and GEMINI_API_KEY (free) for the AI
 cp packages/frontend/.env.example packages/frontend/.env.local  # add VITE_CLERK_PUBLISHABLE_KEY
 bun run dev
 ```
 
 Then open http://localhost:5173. The local API runs on port 3000 with an embedded database, so no AWS is needed. Data is kept in `packages/api/.local/`.
 
+Without an AI key everything works except splitting exams into questions. The app uses Google's free Gemini tier for now and switches to Claude when `ANTHROPIC_API_KEY` is set.
+
 ```bash
-bun run test   # API tests: no network, AWS or Clerk needed
+bun run test   # API tests: no network, AWS, Clerk or AI needed
 ```
 
 ## Docs
@@ -35,7 +37,7 @@ bun run test   # API tests: no network, AWS or Clerk needed
 
 ## Stack
 
-[SST v3](https://sst.dev) on AWS (Lambda, S3, CloudFront) · [Hono](https://hono.dev) API · [React](https://react.dev) + [Vite](https://vite.dev) + [Tailwind](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com) · [Clerk](https://clerk.com) sign-in · [Neon](https://neon.tech) Postgres with [Drizzle](https://orm.drizzle.team) ([PGlite](https://pglite.dev) locally) · [Bun](https://bun.sh)
+[SST v3](https://sst.dev) on AWS (Lambda, S3, CloudFront) · [Hono](https://hono.dev) API · [React](https://react.dev) + [Vite](https://vite.dev) + [Tailwind](https://tailwindcss.com) + [shadcn/ui](https://ui.shadcn.com) · [Clerk](https://clerk.com) sign-in · [Neon](https://neon.tech) Postgres with [Drizzle](https://orm.drizzle.team) ([PGlite](https://pglite.dev) locally) · [Gemini API](https://ai.google.dev) (free tier, for now) / [Claude API](https://platform.claude.com) · [Bun](https://bun.sh)
 
 ## Project structure
 
@@ -46,7 +48,7 @@ fortsite/
 ├── packages/
 │   ├── api/            # Hono API → Lambda
 │   │   ├── drizzle/    # SQL migrations
-│   │   └── src/        # routes (app.ts), auth, storage, db/
+│   │   └── src/        # routes (app.ts), auth, storage, db/, AI (extract.ts)
 │   └── frontend/       # React site
 ├── scripts/dev-local.ts
 └── sst.config.ts

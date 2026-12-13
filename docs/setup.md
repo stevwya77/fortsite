@@ -31,7 +31,26 @@ Open each new file in an editor and replace the placeholder:
 | File | Line |
 | --- | --- |
 | `packages/api/.env` | `CLERK_SECRET_KEY=sk_test_…` |
+| `packages/api/.env` | `GEMINI_API_KEY=…` (optional, see below) |
 | `packages/frontend/.env.local` | `VITE_CLERK_PUBLISHABLE_KEY=pk_test_…` |
+
+### Get a free Gemini API key (for splitting exams)
+
+The AI that splits exams into questions uses Google's Gemini on its free tier for now. Without a key, the app runs but the **Split into questions** button returns an error.
+
+1. Sign in at [Google AI Studio](https://aistudio.google.com) with a Google account and choose **Get API key**, then **Create API key**. No credit card is needed. Don't turn on billing unless you mean to pay.
+2. Treat the key like a password.
+3. Put it in `packages/api/.env` as `GEMINI_API_KEY=…`.
+
+The free tier has daily and per-minute limits, which are plenty for one person splitting a few exams. Google may use what you send on the free tier to improve its products, so split blank exams, not graded work with your name on it. See [privacy](privacy.md).
+
+### Later: switch to Claude (paid, private)
+
+1. Sign in at [platform.claude.com](https://platform.claude.com), add credit under **Billing** and set a monthly spend limit.
+2. Under **API keys**, create a key named "Fortsite". It starts with `sk-ant-` and is shown once.
+3. Put it in `packages/api/.env` as `ANTHROPIC_API_KEY=…`, and for AWS run `bunx sst secret set AnthropicApiKey sk-ant-…`. Claude is used whenever this key is set.
+
+Splitting one exam costs roughly 30 to 60 cents with Claude Opus 5.5, depending on its length. That's an estimate; the Console's usage page shows the real figure.
 
 Check that Git ignores both files. Neither should appear in `git status`.
 
@@ -83,6 +102,7 @@ SST stores secrets encrypted in your AWS account, separately for each stage.
 bunx sst secret set DatabaseUrl 'postgresql://…'
 bunx sst secret set ClerkSecretKey sk_test_…
 bunx sst secret set ClerkPublishableKey pk_test_…
+bunx sst secret set GeminiApiKey …        # free AI for now (or AnthropicApiKey for Claude)
 ```
 
 ### Create the tables and deploy
@@ -91,6 +111,8 @@ bunx sst secret set ClerkPublishableKey pk_test_…
 bun run deploy
 bun run db:migrate
 ```
+
+Run `bun run db:migrate` again after any deploy that adds a file to `packages/api/drizzle/`, such as the question bank tables.
 
 The first deploy takes 5 to 10 minutes. It ends by printing `Frontend` (the site), `Api` and `ExamFiles` (the bucket). Open the `Frontend` URL and sign in.
 

@@ -5,8 +5,13 @@ const baseUrl = (import.meta.env.VITE_API_URL ?? '/api').replace(/\/+$/, '')
 
 export type DocumentKind = 'exam' | 'practice_exam' | 'syllabus' | 'rubric' | 'other'
 
+export type ExtractionStatus = 'idle' | 'running' | 'done' | 'failed'
+
 export type StudyDocument = {
   id: string
+  courseId: string | null
+  extractionStatus: ExtractionStatus
+  extractionError: string | null
   kind: DocumentKind
   title: string
   year: number | null
@@ -14,6 +19,48 @@ export type StudyDocument = {
   sizeBytes: number
   createdAt: string
 }
+
+export type Course = { id: string; name: string; term: string | null; createdAt: string }
+export type Starter = { id: string; label: string; skillCount: number }
+
+export type Skill = {
+  id: string
+  name: string
+  description: string
+  /** 1 is the base of the pyramid. */
+  layer: number
+  source: 'starter' | 'ai' | 'student'
+  /** IDs of skills this one builds on. */
+  requires: string[]
+}
+
+export type Step = {
+  id?: string
+  isDecoy: boolean
+  outline: string
+  work: string
+  skillIds: string[]
+}
+
+export type Question = {
+  id: string
+  documentId: string
+  position: number
+  label: string
+  prompt: string
+  points: number | null
+  topic: string | null
+  status: 'draft' | 'reviewed'
+  updatedAt: string
+  steps: Step[]
+}
+
+/** Sends a JSON body. */
+export const json = (method: string, data?: unknown): RequestInit => ({
+  method,
+  headers: { 'content-type': 'application/json' },
+  body: data === undefined ? undefined : JSON.stringify(data),
+})
 
 export class ApiError extends Error {
   constructor(

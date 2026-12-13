@@ -1,59 +1,9 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
-import { createApp, MAX_UPLOAD_BYTES } from "./app";
-import type { AuthProvider } from "./auth";
+import { MAX_UPLOAD_BYTES } from "./app";
 import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
-import type { FileStorage } from "./storage";
-
-// Tests run against a real (embedded) Postgres, fake storage and fake sign-in,
-// so they need no AWS, no Clerk and no network.
-
-const TOKENS: Record<string, string> = {
-  "token-alex": "clerk_alex",
-  "token-sam": "clerk_sam",
-};
-
-function setup(db: Db) {
-  const files = new Map<string, File>();
-  const deletedAccounts: string[] = [];
-  const storage: FileStorage = {
-    async put(key, file) {
-      files.set(key, file);
-    },
-    async signedUrl(key) {
-      return `https://files.test/${key}?expires=300`;
-    },
-    async delete(key) {
-      files.delete(key);
-    },
-    async deletePrefix(prefix) {
-      for (const key of [...files.keys()]) if (key.startsWith(prefix)) files.delete(key);
-    },
-  };
-  const auth: AuthProvider = {
-    async verify(token) {
-      return TOKENS[token] ?? null;
-    },
-    async deleteAccount(id) {
-      deletedAccounts.push(id);
-    },
-  };
-  const app = createApp({ db, storage, auth });
-
-  const as = (token: string) => ({ authorization: `Bearer ${token}` });
-  const upload = (token: string, fields: Record<string, string | File>) => {
-    const form = new FormData();
-    for (const [k, v] of Object.entries(fields)) form.append(k, v);
-    return app.request("/documents", { method: "POST", body: form, headers: as(token) });
-  };
-  return { app, files, deletedAccounts, as, upload };
-}
-
-// Response bodies are loosely typed in tests.
-const body = (res: Response): Promise<any> => res.json();
-
-const pdf = (name = "midterm.pdf") => new File(["question 1"], name, { type: "application/pdf" });
+import { body, pdf, setup } from "./test-helpers";
 
 // One embedded database for the file, emptied before each test.
 let db: Db;
@@ -78,6 +28,20 @@ describe("sign-in check", () => {
     ["POST", "/documents"],
     ["GET", "/documents/00000000-0000-0000-0000-000000000000"],
     ["DELETE", "/documents/00000000-0000-0000-0000-000000000000"],
+    ["PATCH", "/documents/00000000-0000-0000-0000-000000000000"],
+    ["POST", "/documents/00000000-0000-0000-0000-000000000000/extract"],
+    ["GET", "/documents/00000000-0000-0000-0000-000000000000/questions"],
+    ["GET", "/courses"],
+    ["POST", "/courses"],
+    ["GET", "/courses/00000000-0000-0000-0000-000000000000"],
+    ["DELETE", "/courses/00000000-0000-0000-0000-000000000000"],
+    ["POST", "/courses/00000000-0000-0000-0000-000000000000/skills"],
+    ["GET", "/courses/00000000-0000-0000-0000-000000000000/questions"],
+    ["PATCH", "/skills/00000000-0000-0000-0000-000000000000"],
+    ["DELETE", "/skills/00000000-0000-0000-0000-000000000000"],
+    ["GET", "/questions/00000000-0000-0000-0000-000000000000"],
+    ["PUT", "/questions/00000000-0000-0000-0000-000000000000"],
+    ["DELETE", "/questions/00000000-0000-0000-0000-000000000000"],
     ["GET", "/anything-else"],
   ] as const) {
     test(`${method} ${path} needs a valid token`, async () => {

@@ -20,6 +20,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 ## Layout
 
 - `packages/api/src/app.ts`: all routes. `createApp({ db, storage, auth })` takes its dependencies, so tests pass fakes.
+- `packages/api/src/extract.ts`: the AI call that splits an exam into questions, steps and skills (structured output). `createExtractor` uses Claude if `ANTHROPIC_API_KEY` is set, else Gemini's free tier if `GEMINI_API_KEY` is. `createApp` takes it as `extractor`, so tests use a fake. `src/starter-skills.ts`: the CS103 starter skill graph.
 - `packages/api/src/auth.ts`: Clerk token check. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
 - `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request.
 - `infra/`: SST resources and secrets. `sst.config.ts`: app config.
@@ -27,7 +28,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 ## Rules
 
 - **Every route except `/health` requires sign-in.** New routes go after the auth middleware in `app.ts`. Every query on student data must filter on the signed-in user's ID. Return 404 (not 403) for other people's records.
-- Add a test for each new route, including a second student who must not see the first student's data.
+- Tests share helpers in `src/test-helpers.ts`. Add a test for each new route, including a second student who must not see the first student's data.
 - Never log tokens, keys, connection strings or file contents. Never put names or emails in the database or in S3 keys.
 - Keep secrets out of the repo. `.env` and `.env.local` are git-ignored, and deployed secrets live in `sst secret`. The repo is public.
 - Schema changes go through `db:generate` migrations. Never edit an applied migration.
@@ -37,5 +38,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 - **AWS region is us-east-2 only.** The account's rules deny Lambda, S3 and SSM in other regions (`explicit deny in a service control policy`). Don't change the region in `sst.config.ts`.
 - **Never enable IAM Identity Center** on this AWS account. It's an irreversible account conversion. Use `aws login` (see `docs/setup.md`).
 - **`verifyToken` from `@clerk/backend` returns the token claims directly and throws on failure.** It does not return `{ data, errors }`. Its TypeScript types are loose, so check the runtime behavior.
+- Splitting an exam waits for the AI inside the request (often 1 to 3 minutes), so the Lambda timeout is 10 minutes. The browser doesn't wait on it; it polls `GET /documents/:id` for `extractionStatus`.
+- Claude Opus 5.5 rejects `budget_tokens`, `thinking: {type: "disabled"}` and assistant prefill. Control depth with `output_config.effort`.
 - Uploads go through Lambda, which caps request bodies at about 6 MB, so the app allows 4 MB.
 - The local API logs every request with `(with token)` or `(no token)` and the status code. Use that first when sign-in fails.
