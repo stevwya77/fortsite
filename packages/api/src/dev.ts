@@ -34,6 +34,9 @@ console.log(`Data saved under ${localDir}`);
 
 Bun.serve({
   port,
+  // Splitting an exam keeps a request open for minutes. Bun closes idle
+  // connections after 10 seconds by default; 255 is its maximum.
+  idleTimeout: 255,
   // Logs each request (never the token) so local sign-in problems are easy to trace.
   fetch: async (req) => {
     const res = await app.fetch(req);
