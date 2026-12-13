@@ -1,0 +1,125 @@
+# Setup guide
+
+How to get Fortsite running from scratch: first on your own computer, then on AWS. It takes about an hour the first time, and most of that is creating accounts.
+
+You need a Mac or Linux machine with [Bun](https://bun.sh) and [Git](https://git-scm.com) installed.
+
+## 1. Run it locally
+
+Local development needs only a Clerk account. The database and file storage run on your machine.
+
+### Create a Clerk app (sign-in)
+
+1. Sign up at [dashboard.clerk.com](https://dashboard.clerk.com) and choose **Create application**.
+2. Name it "Fortsite". For sign-in options, **Email** alone is the most private choice. Google sign-in shares the student's name and photo with Clerk.
+3. Open the [API keys page](https://dashboard.clerk.com/~/api-keys) and keep it open. You need two keys:
+   - **Publishable key** (`pk_test_…`) is safe to use in the browser.
+   - **Secret key** (`sk_test_…`) must stay private. Never commit it, paste it in chat, or put it in frontend code.
+
+### Add the keys
+
+```bash
+git clone https://github.com/stevwya77/fortsite.git
+cd fortsite
+bun install
+cp packages/api/.env.example packages/api/.env
+cp packages/frontend/.env.example packages/frontend/.env.local
+```
+
+Open each new file in an editor and replace the placeholder:
+
+| File | Line |
+| --- | --- |
+| `packages/api/.env` | `CLERK_SECRET_KEY=sk_test_…` |
+| `packages/frontend/.env.local` | `VITE_CLERK_PUBLISHABLE_KEY=pk_test_…` |
+
+Check that Git ignores both files. Neither should appear in `git status`.
+
+### Start it
+
+```bash
+bun run dev
+```
+
+Open http://localhost:5173, sign up, and upload a PDF. Your local data is kept in `packages/api/.local/`, and deleting that folder resets it.
+
+## 2. Deploy to AWS
+
+### Create a Neon database
+
+1. Sign up at [neon.tech](https://neon.tech) and create a project in **AWS US East 2 (Ohio)**. It must be in the same region as the app (see [AWS region](#aws-region) below).
+2. Click **Connect**, turn on **Connection pooling**, and copy the connection string. It starts with `postgresql://` and has `-pooler` in the host name. It contains a password, so treat it like a key.
+
+### Sign your computer in to AWS
+
+This uses `aws login`, which signs in with your normal AWS console account and gives your computer temporary credentials (up to 12 hours). No permanent access keys are stored.
+
+1. Install or update the AWS CLI to version 2.32 or newer: `brew install awscli` or `brew upgrade awscli`.
+2. Sign in, and answer `us-east-2` if asked for a region:
+   ```bash
+   aws login --profile fortsite-signin
+   ```
+   If it asks to set up AWS skills or an MCP server for AI agents, answer `n`.
+3. SST may not understand this new login type yet, so add a bridge profile. Open `~/.aws/config` and add:
+   ```ini
+   [profile fortsite]
+   credential_process = aws configure export-credentials --profile fortsite-signin --format process
+   region = us-east-2
+   ```
+4. Check it:
+   ```bash
+   export AWS_PROFILE=fortsite
+   aws sts get-caller-identity
+   ```
+   It should print your account details.
+
+Each day, run `aws login --profile fortsite-signin` again. In each new terminal, run `export AWS_PROFILE=fortsite` before any SST command.
+
+### Save the secrets
+
+SST stores secrets encrypted in your AWS account, separately for each stage.
+
+```bash
+bunx sst secret set DatabaseUrl 'postgresql://…'
+bunx sst secret set ClerkSecretKey sk_test_…
+bunx sst secret set ClerkPublishableKey pk_test_…
+```
+
+### Create the tables and deploy
+
+```bash
+bun run deploy
+bun run db:migrate
+```
+
+The first deploy takes 5 to 10 minutes. It ends by printing `Frontend` (the site), `Api` and `ExamFiles` (the bucket). Open the `Frontend` URL and sign in.
+
+To check that the API is locked down, open the `Api` URL with `/documents` added to the end. It should say "Sign in required".
+
+### Stages
+
+SST deploys to a **stage**, which is a separate copy of the app. By default it uses a personal stage named after your computer's user. That copy is for testing: `bun run remove` deletes it, uploaded files included.
+
+For the real app, use a `production` stage: `bunx sst deploy --stage production`. It needs its own secrets (`--stage production` on each `sst secret set`). Production is protected from accidental removal, and its data is kept even if the app is removed.
+
+## Troubleshooting
+
+### AWS region
+
+This AWS account was created with AWS's simplified sign-up ("the new AWS experience"). Its built-in rules allow services like Lambda, S3 and Parameter Store **only in the region chosen at sign-up, us-east-2**. In us-east-1 only global services such as CloudFront and IAM are allowed. That's why `sst.config.ts` pins `us-east-2`, and why the database lives there too. The rules are listed in [AWS's policies for this account type](https://docs.aws.amazon.com/accounts/latest/reference/scps-and-rcps-for-projects.html).
+
+An error like `AccessDeniedException … with an explicit deny in a service control policy` almost always means something is pointed at the wrong region.
+
+### Don't enable IAM Identity Center
+
+The AWS console may suggest IAM Identity Center for command-line access. On this account type, enabling it permanently converts the account into a full organization management account ("Confirm activation … This action is irreversible"). The project doesn't need it. Use `aws login` as described above.
+
+### "Sign in required" while signed in
+
+The local API terminal prints a line for every request, such as `GET /documents (with token) -> 401`, and the reason for any rejected sign-in, such as `Sign-in token rejected: …`.
+
+- **`(no token)`:** the browser isn't sending the sign-in. Sign out and back in.
+- **`Sign-in token rejected`:** usually the two Clerk keys come from different Clerk apps, or the computer's clock is off. Clerk's tokens only last 60 seconds.
+- **Nothing printed:** another program may be answering on port 3000. Check with `lsof -nP -iTCP:3000 -sTCP:LISTEN`.
+
+After changing a key, stop `bun run dev` with Ctrl+C and start it again. Keys are only read at startup.

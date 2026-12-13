@@ -1,17 +1,12 @@
-# Hono API
+# API
 
-Exam upload API deployed as an AWS Lambda function.
-
-## Scripts
+The Hono API, deployed as one AWS Lambda function. Routes, the auth check and the data model are described in [docs/architecture.md](../../docs/architecture.md).
 
 ```bash
-bun run dev      # local server at http://localhost:3000 (no AWS)
-bun run build    # compile Lambda handler to dist/
+bun run dev          # local server at http://localhost:3000 (needs CLERK_SECRET_KEY in .env)
+bun run test         # tests with embedded Postgres, fake storage and fake sign-in
+bun run build        # bundle the Lambda handler to dist/
+bun run db:generate  # write a migration after editing src/db/schema.ts
 ```
 
-## Routes
-
-- `GET /health` — health check
-- `POST /exams` — create an exam (multipart file upload or JSON with `fileUrl`)
-
-Local dev saves uploads to `.local/uploads`. Deployed Lambda uses the linked `ExamFiles` S3 bucket.
+Locally, data and uploads are saved under `.local/`. When deployed, the API uses the Neon database and the linked `ExamFiles` S3 bucket.
