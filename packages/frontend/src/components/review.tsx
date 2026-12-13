@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { inputClass, textareaClass } from '@/components/form'
-import { RichText } from '@/components/rich-text'
+import { InlineText, RichText } from '@/components/rich-text'
 import { json, useApi, type Question, type Skill, type Step, type StudyDocument } from '@/lib/api'
 
 /** Review the questions the AI pulled out of one document, fixing anything it got wrong. */
@@ -184,7 +184,7 @@ function QuestionCard({
                 <li key={s.id ?? i} className="rounded-md bg-muted/50 p-2">
                   <details>
                     <summary className="cursor-pointer text-sm font-medium">
-                      {i + 1}. {s.outline}
+                      {i + 1}. <InlineText text={s.outline} />
                     </summary>
                     <RichText text={s.work || '_No work written for this step._'} className="mt-2" />
                   </details>
@@ -199,7 +199,9 @@ function QuestionCard({
                 {question.steps
                   .filter((s) => s.isDecoy)
                   .map((s, i) => (
-                    <li key={s.id ?? i}>{s.outline}</li>
+                    <li key={s.id ?? i}>
+                      <InlineText text={s.outline} />
+                    </li>
                   ))}
               </ul>
             </div>
