@@ -12,7 +12,9 @@
     "test": "bun run --cwd packages/api test",
     "deploy": "bun run build:api && sst deploy",
     "remove": "sst remove",
-    "build:api": "bun run --cwd packages/api build"
+    "build:api": "bun run --cwd packages/api build",
+    "db:generate": "bun run --cwd packages/api db:generate",
+    "db:migrate": "sst shell -- bun run --cwd packages/api db:migrate"
   },
   "devDependencies": {
     "@tsconfig/node22": "^22",
