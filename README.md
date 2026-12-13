@@ -55,7 +55,6 @@ fortsite/
 │   └── frontend/       # React + Vite app
 ├── scripts/
 │   └── dev-local.ts    # runs api + frontend locally
-├── clerk-fortsite/     # Clerk auth reference + agent skills (standalone)
 └── sst.config.ts
 ```
 
@@ -74,9 +73,9 @@ Production stages use `removal: "retain"` and are protected from accidental remo
 - `GET /health` — health check
 - `POST /exams` — upload an exam file (multipart) or register an existing `fileUrl` (JSON)
 
-## Clerk auth
+## Auth
 
-`clerk-fortsite/` is a standalone Clerk + React reference app with agent skill docs. It is not part of the Bun workspace — use it as a guide when wiring auth into `packages/frontend`.
+Auth is not wired in yet. The plan is to add [Clerk](https://clerk.com) to `packages/frontend` and verify its session tokens in the API. Clerk's agent skills can be installed from [clerk/skills](https://github.com/clerk/skills) when that work starts.
 
 ## Learn more
 
