@@ -149,7 +149,13 @@ export function Documents({
                   <Button variant="outline" size="sm" onClick={() => open(doc.id)}>
                     Open
                   </Button>
-                  <Button variant="destructive" size="sm" onClick={() => remove(doc)}>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    disabled={doc.extractionStatus === 'running'}
+                    title={doc.extractionStatus === 'running' ? 'Wait until splitting finishes' : undefined}
+                    onClick={() => remove(doc)}
+                  >
                     Delete
                   </Button>
                 </div>

@@ -359,3 +359,47 @@ describe("choosing the AI", () => {
     expect(createExtractor({ anthropic: "a-key", gemini: "g-key" })).not.toBeNull();
   });
 });
+
+describe("deleting a document while it's being split", () => {
+  test("answers 404, saves nothing and logs no exam text", async () => {
+    const extractor = fakeExtractor();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    extractor.extract = async () => {
+      await gate;
+      return exam;
+    };
+    const ctx = setup(db, { extractor });
+    const { document } = await courseWithExam(ctx);
+    const logged: string[] = [];
+    const originalError = console.error;
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(" "));
+    try {
+      const split = ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+      await Bun.sleep(50);
+      expect((await ctx.send("token-alex", "DELETE", `/documents/${document.id}`)).status).toBe(200);
+      release();
+      const res = await split;
+      expect(res.status).toBe(404);
+    } finally {
+      console.error = originalError;
+    }
+    const left = await db.execute(sql`select count(*) as n from questions`);
+    const row = (left as any).rows?.[0] ?? (left as any)[0];
+    expect(Number(row.n)).toBe(0);
+    expect(logged.join("\n")).not.toContain("irrational");
+  });
+});
+
+describe("error logging", () => {
+  test("database errors keep the reason but drop the query's values", async () => {
+    const { describeError } = await import("./app");
+    const dbError = new Error('Failed query: insert into "questions" ...\nparams: Prove that sqrt 2 is irrational', {
+      cause: Object.assign(new Error('violates foreign key constraint "questions_document_id_documents_id_fk"'), { code: "23503" }),
+    });
+    const line = describeError(dbError);
+    expect(line).toContain("23503");
+    expect(line).toContain("foreign key");
+    expect(line).not.toContain("irrational");
+  });
+});

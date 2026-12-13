@@ -455,23 +455,20 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
         courseName: course.name,
         existingSkills,
       });
-      await saveExtraction(doc, course.id, result);
-      const [done] = await db
-        .update(documents)
-        .set({ extractionStatus: "done" })
-        .where(eq(documents.id, doc.id))
-        .returning();
-      return c.json({ document: publicDocument(done!) });
+      const done = await saveExtraction(doc, course.id, result);
+      if (!done) return c.json({ error: "This document was deleted while it was being split" }, 404);
+      return c.json({ document: publicDocument(done) });
     } catch (err) {
       const message =
         err instanceof ExtractionError ? err.message : "Something went wrong while splitting this document";
-      if (!(err instanceof ExtractionError)) console.error("Extraction failed:", err instanceof Error ? err.message : err);
+      if (!(err instanceof ExtractionError)) console.error(`Extraction failed: ${describeError(err)}`);
       const [failed] = await db
         .update(documents)
         .set({ extractionStatus: "failed", extractionError: message })
         .where(eq(documents.id, doc.id))
         .returning();
-      return c.json({ document: publicDocument(failed!), error: message }, 502);
+      if (!failed) return c.json({ error: "This document was deleted while it was being split" }, 404);
+      return c.json({ document: publicDocument(failed), error: message }, 502);
     }
   });
 
@@ -480,7 +477,16 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
    * drafts but never touches questions the student has already reviewed.
    */
   async function saveExtraction(doc: Document, courseId: string, result: ExtractedExam) {
-    await db.transaction(async (tx) => {
+    return db.transaction(async (tx) => {
+      // The student may have deleted the document while the AI was working.
+      // Locking its row means it can't be deleted halfway through saving either.
+      const [stillThere] = await tx
+        .select({ id: documents.id })
+        .from(documents)
+        .where(eq(documents.id, doc.id))
+        .for("update");
+      if (!stillThere) return null;
+
       await tx.delete(questions).where(and(eq(questions.documentId, doc.id), eq(questions.status, "draft")));
       const reviewed = await tx
         .select({ label: questions.label, position: questions.position })
@@ -554,6 +560,12 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
           if (ids.size) await tx.insert(stepSkills).values([...ids].map((id) => ({ stepId: step!.id, skillId: id })));
         }
       }
+      const [done] = await tx
+        .update(documents)
+        .set({ extractionStatus: "done" })
+        .where(eq(documents.id, doc.id))
+        .returning();
+      return done ?? null;
     });
   }
 
@@ -699,7 +711,7 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {
-    console.error(err);
+    console.error(`${c.req.method} ${c.req.path} failed: ${describeError(err)}`);
     return c.json({ error: "Something went wrong" }, 500);
   });
 
@@ -754,6 +766,21 @@ function publicQuestion(q: schema.Question) {
 
 function starterList() {
   return Object.entries(STARTER_GRAPHS).map(([id, g]) => ({ id, label: g.label, skillCount: g.skills.length }));
+}
+
+/**
+ * A log line for an error that never includes request data. Database errors
+ * carry the query's values (which can be exam text), so only the database's
+ * own reason and code are kept.
+ */
+export function describeError(err: unknown): string {
+  if (!(err instanceof Error)) return "unknown error";
+  const cause = err.cause as { message?: string; code?: string } | undefined;
+  const where = err.stack?.split("\n").find((line) => line.trim().startsWith("at "))?.trim() ?? "";
+  if (err.message.startsWith("Failed query")) {
+    return `database error ${cause?.code ?? ""}: ${cause?.message ?? "query failed"} ${where}`.trim();
+  }
+  return `${err.name}: ${err.message} ${where}`.trim();
 }
 
 const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
