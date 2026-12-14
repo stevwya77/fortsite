@@ -20,7 +20,7 @@ import { json, useApi, type AttemptView, type Stage, type StageResponse, type Ve
 
 const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
   { id: 'unpack', label: 'Unpack', blurb: 'In your own words: what is the question asking for, and what does it give you?' },
-  { id: 'outline', label: 'Outline', blurb: 'Build the plan before doing any math. Some lines in the bank don’t belong.' },
+  { id: 'outline', label: 'Outline', blurb: 'Build the plan before doing any math.' },
   { id: 'setup', label: 'Set up', blurb: 'Plug the givens into the plan: values into formulas, or for a proof, the assumptions and definitions written out.' },
   { id: 'solve', label: 'Solve', blurb: 'Work each step. Check them one at a time, typed or as a photo of your handwriting.' },
   { id: 'check', label: 'Check', blurb: 'Compare your answer with the goal you wrote down. Does it answer exactly what was asked?' },
@@ -155,7 +155,13 @@ export function Practice({
             <Summary view={view} onOpen={onOpen} onExit={onExit} />
           ) : (
             <>
-              <p className="text-sm text-muted-foreground">{STAGES.find((s) => s.id === attempt.stage)?.blurb}</p>
+              <p className="text-sm text-muted-foreground">
+                {STAGES.find((s) => s.id === attempt.stage)?.blurb}
+                {attempt.stage === 'outline' &&
+                  (attempt.withDecoys
+                    ? ' Some lines in the bank don’t belong.'
+                    : ' Every line in the bank belongs. Next time, some decoys will be mixed in.')}
+              </p>
               {attempt.stage === 'unpack' && (
                 <UnpackStage view={view} onResponse={addResponse} onSaved={load} onNext={() => goTo('outline')} />
               )}
@@ -276,7 +282,9 @@ type Mark = 'right' | 'wrong' | 'extra'
 
 /**
  * Stage 2: tap lines in the bank to add them, then drag (or use the arrows)
- * to put them in order. Decoy lines look just like real ones.
+ * to put them in order. Decoy lines look just like real ones. The first time
+ * through a question there are none; they're mixed in once the student has
+ * seen the right order.
  */
 function OutlineStage({
   view,

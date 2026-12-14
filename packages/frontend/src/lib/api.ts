@@ -98,6 +98,8 @@ export type AttemptView = {
     givensNote: string
     outlineDone: boolean
     outlineRevealed: boolean
+    /** Some lines in the outline bank don't belong (never which ones). Off the first time through a question. */
+    withDecoys: boolean
     confidence: number | null
     createdAt: string
     finishedAt: string | null

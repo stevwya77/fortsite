@@ -41,7 +41,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 - **Never enable IAM Identity Center** on this AWS account. It's an irreversible account conversion. Use `aws login` (see `docs/setup.md`).
 - **`verifyToken` from `@clerk/backend` returns the token claims directly and throws on failure.** It does not return `{ data, errors }`. Its TypeScript types are loose, so check the runtime behavior.
 - Splitting an exam waits for the AI inside the request (often 1 to 3 minutes), so the Lambda timeout is 10 minutes. The browser doesn't wait on it; it polls `GET /documents/:id` for `extractionStatus`.
-- The tutor must never send the solution's `work` to the browser. `GET /attempts/:id` returns outline lines only, and decoys aren't marked. A test checks this.
+- The tutor must never send the solution's `work` to the browser. `GET /attempts/:id` returns outline lines only, and decoys aren't marked. A test checks this. Decoys are left out of a student's first time through a question (`attempts.with_decoys`).
 - Claude Opus 5.5 rejects `budget_tokens`, `thinking: {type: "disabled"}` and assistant prefill. Control depth with `output_config.effort`.
 - Uploads go through Lambda, which caps request bodies at about 6 MB, so the app allows 4 MB.
 - The local API logs every request with `(with token)` or `(no token)` and the status code. Use that first when sign-in fails.

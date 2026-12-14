@@ -1,0 +1,1 @@
+ALTER TABLE "attempts" ADD COLUMN "with_decoys" boolean DEFAULT true NOT NULL;

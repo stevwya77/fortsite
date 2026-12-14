@@ -223,6 +223,9 @@ export const attempts = pgTable(
     // Stage 2: the outline was put in order, or the student chose to see it.
     outlineDone: boolean("outline_done").notNull().default(false),
     outlineRevealed: boolean("outline_revealed").notNull().default(false),
+    // Whether decoy lines are mixed into the outline bank. Off the first time a
+    // student sees a question's outline, on once they've seen the right order.
+    withDecoys: boolean("with_decoys").notNull().default(true),
     // How sure the student felt at the end, 1 (guessing) to 4 (certain).
     confidence: integer("confidence"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

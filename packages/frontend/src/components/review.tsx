@@ -94,6 +94,9 @@ function QuestionCard({
 }) {
   const api = useApi()
   const [editing, setEditing] = useState(false)
+  // The solution, answer key and decoys stay hidden until asked for, so
+  // reviewing a question doesn't spoil practicing it later.
+  const [showAnswer, setShowAnswer] = useState(false)
   const [draft, setDraft] = useState(question)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -186,40 +189,54 @@ function QuestionCard({
       ) : (
         <>
           <RichText text={question.prompt} />
-          <ol className="flex flex-col gap-2">
-            {question.steps
-              .filter((s) => !s.isDecoy)
-              .map((s, i) => (
-                <li key={s.id ?? i} className="rounded-md bg-muted/50 p-2">
-                  <details>
-                    <summary className="cursor-pointer text-sm font-medium">
-                      {i + 1}. <InlineText text={s.outline} />
-                    </summary>
-                    <RichText text={s.work || '_No work written for this step._'} className="mt-2" />
-                  </details>
-                  <SkillChips ids={s.skillIds} name={skillName} />
-                </li>
-              ))}
-          </ol>
-          {question.answerKind !== 'none' && (
-            <details className="text-sm">
-              <summary className="cursor-pointer font-medium">Exact answer key ({ANSWER_KINDS[question.answerKind]})</summary>
-              <pre className="mt-1 overflow-x-auto rounded-md bg-muted/50 p-2 text-xs">{question.answerKey}</pre>
-            </details>
-          )}
-          {question.steps.some((s) => s.isDecoy) && (
-            <div className="text-sm">
-              <p className="font-medium">Decoy lines</p>
-              <ul className="list-disc pl-5 text-muted-foreground">
+          <div>
+            <Button variant="outline" size="sm" aria-expanded={showAnswer} onClick={() => setShowAnswer(!showAnswer)}>
+              {showAnswer ? 'Hide answer' : 'Show answer'}
+            </Button>
+            {!showAnswer && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                The solution steps and decoy lines are hidden, so you can practice this question later without spoilers.
+              </p>
+            )}
+          </div>
+          {showAnswer && (
+            <>
+              <ol className="flex flex-col gap-2">
                 {question.steps
-                  .filter((s) => s.isDecoy)
+                  .filter((s) => !s.isDecoy)
                   .map((s, i) => (
-                    <li key={s.id ?? i}>
-                      <InlineText text={s.outline} />
+                    <li key={s.id ?? i} className="rounded-md bg-muted/50 p-2">
+                      <details>
+                        <summary className="cursor-pointer text-sm font-medium">
+                          {i + 1}. <InlineText text={s.outline} />
+                        </summary>
+                        <RichText text={s.work || '_No work written for this step._'} className="mt-2" />
+                      </details>
+                      <SkillChips ids={s.skillIds} name={skillName} />
                     </li>
                   ))}
-              </ul>
-            </div>
+              </ol>
+              {question.answerKind !== 'none' && (
+                <details className="text-sm">
+                  <summary className="cursor-pointer font-medium">Exact answer key ({ANSWER_KINDS[question.answerKind]})</summary>
+                  <pre className="mt-1 overflow-x-auto rounded-md bg-muted/50 p-2 text-xs">{question.answerKey}</pre>
+                </details>
+              )}
+              {question.steps.some((s) => s.isDecoy) && (
+                <div className="text-sm">
+                  <p className="font-medium">Decoy lines</p>
+                  <ul className="list-disc pl-5 text-muted-foreground">
+                    {question.steps
+                      .filter((s) => s.isDecoy)
+                      .map((s, i) => (
+                        <li key={s.id ?? i}>
+                          <InlineText text={s.outline} />
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+            </>
           )}
         </>
       )}
