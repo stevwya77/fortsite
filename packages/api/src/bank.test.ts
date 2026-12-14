@@ -44,7 +44,7 @@ const exam: ExtractedExam = {
     },
   ],
   newSkills: [
-    { name: "Parity arguments", description: "Reason about even and odd integers.", layer: 2, requires: ["Direct proof"] },
+    { name: "Parity arguments", description: "Reason about even and odd integers.", layer: 2, unit: "Proof techniques", requires: ["Direct proof"] },
   ],
 };
 
@@ -66,6 +66,8 @@ describe("courses and skills", () => {
     const direct = detail.skills.find((s: any) => s.name === "Direct proof");
     expect(induction.requires).toContain(direct.id);
     expect(induction.layer).toBeGreaterThan(direct.layer);
+    expect(direct.unit).toBe("Proof techniques");
+    expect(detail.skills.every((s: any) => s.unit)).toBe(true);
   });
 
   test("rejects a missing name and an unknown starter", async () => {
@@ -93,8 +95,8 @@ describe("courses and skills", () => {
     expect((await send("token-alex", "PATCH", `/skills/${b.skill.id}`, { requires: [b.skill.id] })).status).toBe(400);
     expect((await send("token-alex", "PATCH", `/skills/${b.skill.id}`, { name: "Sets" })).status).toBe(409);
 
-    const edited = await body(await send("token-alex", "PATCH", `/skills/${b.skill.id}`, { name: "Power set", requires: [] }));
-    expect(edited.skill).toMatchObject({ name: "Power set", requires: [] });
+    const edited = await body(await send("token-alex", "PATCH", `/skills/${b.skill.id}`, { name: "Power set", unit: " Sets ", requires: [] }));
+    expect(edited.skill).toMatchObject({ name: "Power set", unit: "Sets", requires: [] });
 
     expect((await send("token-alex", "DELETE", `/skills/${a.skill.id}`)).status).toBe(200);
     const detail = await body(await send("token-alex", "GET", `/courses/${course.id}`));
@@ -158,7 +160,7 @@ describe("splitting a document into questions", () => {
     const byName = (n: string) => skills.find((s: any) => s.name === n);
     // Existing skills are reused (case-insensitively); new ones are added with their prerequisites.
     expect(questions[1].steps[0].skillIds).toEqual([byName("DFAs").id]);
-    expect(byName("Parity arguments")).toMatchObject({ source: "ai", layer: 2, requires: [byName("Direct proof").id] });
+    expect(byName("Parity arguments")).toMatchObject({ source: "ai", layer: 2, unit: "Proof techniques", requires: [byName("Direct proof").id] });
     expect(questions[0].steps[1].skillIds.sort()).toEqual([byName("Parity arguments").id, byName("Direct proof").id].sort());
 
     // The bank can be filtered by skill.

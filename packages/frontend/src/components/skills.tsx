@@ -5,7 +5,7 @@ import { json, useApi, type Course, type Skill } from '@/lib/api'
 
 const LAYERS = [1, 2, 3, 4, 5, 6]
 
-/** The course's skill graph, by pyramid layer (1 is the foundation). */
+/** The course's skill graph, by layer (1 is the foundation). */
 export function Skills({ course, skills, onChanged }: { course: Course; skills: Skill[]; onChanged: () => void }) {
   const api = useApi()
   const [editing, setEditing] = useState<string | null>(null)
@@ -43,8 +43,8 @@ export function Skills({ course, skills, onChanged }: { course: Course; skills: 
       <div>
         <h2 className="font-heading text-lg font-semibold">Skills in {course.name}</h2>
         <p className="text-sm text-muted-foreground">
-          Small skills that questions are built from. Layer 1 is the foundation of the pyramid; each layer builds on
-          the ones below. Skills marked "AI" were added while splitting exams.
+          Small skills that questions are built from. Layer 1 is the foundation; each layer builds on the ones below.
+          Units group skills on the Study map. Skills marked "AI" were added while splitting exams.
         </p>
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
@@ -80,6 +80,7 @@ export function Skills({ course, skills, onChanged }: { course: Course; skills: 
                             <span className="ml-2 rounded-full border px-1.5 text-xs font-normal">AI</span>
                           )}
                         </p>
+                        {s.unit && <p className="text-xs text-muted-foreground">{s.unit}</p>}
                         {s.description && <p className="text-sm text-muted-foreground">{s.description}</p>}
                         {s.requires.length > 0 && (
                           <p className="text-xs text-muted-foreground">Builds on: {s.requires.map(nameOf).join(', ')}</p>
@@ -114,7 +115,7 @@ function SkillForm({
   skills: Skill[]
   initial?: Skill
   submitLabel: string
-  onSubmit: (data: { name: string; description: string; layer: number; requires: string[] }) => Promise<boolean>
+  onSubmit: (data: { name: string; description: string; layer: number; unit: string; requires: string[] }) => Promise<boolean>
   onCancel?: () => void
 }) {
   const [requires, setRequires] = useState<string[]>(initial?.requires ?? [])
@@ -129,6 +130,7 @@ function SkillForm({
       name: String(data.get('name') ?? ''),
       description: String(data.get('description') ?? ''),
       layer: Number(data.get('layer') ?? 1),
+      unit: String(data.get('unit') ?? ''),
       requires,
     })
     setBusy(false)
@@ -152,6 +154,19 @@ function SkillForm({
           ))}
         </select>
       </div>
+      <input
+        name="unit"
+        maxLength={80}
+        list="skill-units"
+        placeholder="Unit, such as Logic (groups skills on the Study map)"
+        defaultValue={initial?.unit}
+        className={inputClass}
+      />
+      <datalist id="skill-units">
+        {[...new Set(skills.map((s) => s.unit).filter(Boolean))].sort().map((u) => (
+          <option key={u} value={u} />
+        ))}
+      </datalist>
       <textarea
         name="description"
         rows={2}

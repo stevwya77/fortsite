@@ -102,7 +102,7 @@ describe("splitting a real PDF in batches", () => {
       const numbers = [...(request.parts[1] as { text: string }).text.matchAll(/^- Question (\d+)/gm)].map((m) => m[1]!);
       return {
         questions: [...numbers.map((n) => question(n)), question("Problem 99")],
-        newSkills: [{ name: `Skill ${requests.length}`, description: "", layer: 1, requires: [] }],
+        newSkills: [{ name: `Skill ${requests.length}`, description: "", layer: 1, unit: "", requires: [] }],
       } satisfies ExtractedExam;
     }) as Ask;
 

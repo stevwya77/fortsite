@@ -21,7 +21,7 @@ export type ExtractInput = {
   kind: string;
   courseName: string;
   /** The course's current skills, so the AI reuses them instead of inventing near-duplicates. */
-  existingSkills: { name: string; description: string; layer: number }[];
+  existingSkills: { name: string; description: string; layer: number; unit: string }[];
   /** Question numbers already split by an earlier run that stopped partway, to skip this time. */
   skipNumbers?: number[];
 };
@@ -56,6 +56,9 @@ const ExtractedExamSchema = z.object({
       name: z.string(),
       description: z.string(),
       layer: z.number().int().describe("1 = foundation. Higher layers build on lower ones. 1 to 6."),
+      unit: z
+        .string()
+        .describe("The part of the course it belongs to. Reuse one of the course's existing units when one fits."),
       requires: z.array(z.string()).describe("Names of skills this skill directly builds on."),
     }),
   ),
@@ -95,7 +98,9 @@ Rules:
 
 function skillList(existingSkills: ExtractInput["existingSkills"]) {
   return existingSkills.length
-    ? existingSkills.map((s) => `- ${s.name} (layer ${s.layer}): ${s.description}`).join("\n")
+    ? existingSkills
+        .map((s) => `- ${s.name} (${s.unit ? `${s.unit}, ` : ""}layer ${s.layer}): ${s.description}`)
+        .join("\n")
     : "(none yet)";
 }
 
@@ -172,7 +177,7 @@ export function extractorOn(ask: Ask): QuestionExtractor {
           batchInstructions({ ...input, existingSkills: skills }, group),
         );
         await save(withCodeFacts(part, group));
-        for (const s of part.newSkills) skills.push({ name: s.name, description: s.description, layer: s.layer });
+        for (const s of part.newSkills) skills.push({ name: s.name, description: s.description, layer: s.layer, unit: s.unit });
       }
       console.log("Extraction done in batches");
     },

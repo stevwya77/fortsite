@@ -43,6 +43,13 @@
       "when": 1797222279562,
       "tag": "0005_mastery",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797224029196,
+      "tag": "0006_skill_units",
+      "breakpoints": true
     }
   ]
 }

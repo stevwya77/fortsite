@@ -83,7 +83,7 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
 | `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4); the finished attempt shows how each skill moved |
-| `GET /courses/:id/progress` | Mastery, phase and next review date for every skill in a course (the pyramid) |
+| `GET /courses/:id/progress` | Mastery, phase and next review date for every skill in a course (the skill map) |
 | `GET /courses/:id/next` | What to practice next, each with its reason |
 | `POST /skills/:id/practice` | Drills one skill: the bank's smallest question using it that wasn't practiced today, else a short problem the AI writes |
 
@@ -131,7 +131,7 @@ Every skill's mastery and review date are computed from the student's history, n
 
 **Next up** (`GET /courses/:id/next`) picks, in order: an unfinished question; up to 3 reviews, each the question covering the most due skills (one question reviews several), skipping questions practiced in the last day; up to 3 weak skills, lowest layer first, each traced down to a weaker prerequisite that's also being learned, or to a quick check of a prerequisite never practiced; then up to 3 questions not tried yet, foundations first. A weak skill is drilled with the bank's question that uses it with the fewest steps, or a short problem the AI writes when every such question was practiced today.
 
-**The pyramid** (`GET /courses/:id/progress`, the Study tab) shows each skill as a block in its layer: dashed if not practiced, cracked amber while learning, green once mastered, solid green once lasting, with a clock when a review is due and a warning when the student felt sure but got a step wrong.
+**The skill map** (`GET /courses/:id/progress`, the Study tab) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due and a warning when the student felt sure but got a step wrong. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
 
 ## Data model
 
@@ -140,7 +140,7 @@ Every skill's mastery and review date are computed from the student's history, n
 | `users` | One row per student: an internal ID and Clerk's user ID. No name or email. |
 | `courses` | A student's course, such as CS103: just a name, since one course collects exams from many terms |
 | `documents` | Each upload: owner, course, kind (exam, practice exam, syllabus, rubric, other), title, term (season and year, such as Fall 2024), file location, type, size, and AI split status |
-| `skills` | One small skill in a course: name, description, pyramid layer (1 is the foundation) and who added it (starter graph, AI or student) |
+| `skills` | One small skill in a course: name, description, unit (a part of the course, such as Logic), layer (1 is the foundation) and who added it (starter graph, AI or student) |
 | `skill_prerequisites` | "Skill A builds on skill B" pairs |
 | `questions` | One question from an upload, or a practice problem the AI wrote: number, text (Markdown with LaTeX), points, topic, draft or reviewed, and an exact answer key for DFA, NFA and regex answers |
 | `steps` | One line of a question's solution, in order: outline line and full work. Decoy lines are steps marked `is_decoy`. |
@@ -166,6 +166,6 @@ Mastery and review dates aren't stored; they're computed from `skill_evidence` a
 1. **Foundations** (done): sign-in, database, every route checks who is asking.
 2. **Question bank** (done): AI splits uploaded exams into questions, solution steps and skills, which you review.
 3. **Solving flow** (done): five stages per question (unpack, outline, set up, solve, check), with step-level feedback, hints, exact automata checks and smaller problems.
-4. **Mastery and reviews** (done): per-skill mastery, spaced reviews per skill, "next up" picks, the progress pyramid.
+4. **Mastery and reviews** (done): per-skill mastery, spaced reviews per skill, "next up" picks, the skill map.
 5. **Modes:** cram mode (ranked by exam weight) and study-along mode (from a syllabus).
 6. **Engagement:** exam readiness estimate, "crack repaired" moments, reminders without penalties.
