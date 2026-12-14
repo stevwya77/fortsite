@@ -138,7 +138,9 @@ function geminiAsk(apiKey: string, { label, timeoutMs }: { label: string; timeou
           responseJsonSchema: jsonSchema,
           thinkingConfig: { thinkingLevel: THINKING[effort] },
           maxOutputTokens: 65536,
-          httpOptions: { timeout: timeoutMs },
+          // Google's free tier often answers "overloaded" (503) for a moment.
+          // Retry those, and per-minute limits, a few times before giving up.
+          httpOptions: { timeout: timeoutMs, retryOptions: { attempts: 4, initialDelay: 2, maxDelay: 20 } },
         },
       });
     } catch (err) {
