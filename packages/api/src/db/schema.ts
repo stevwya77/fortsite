@@ -15,7 +15,8 @@ import {
 
 // Milestone 1: users and documents. Milestone 2: the question bank (courses,
 // skills, questions, steps). Milestone 3: practice attempts and what the
-// student did at each stage. Mastery arrives with milestone 4.
+// student did at each stage. Milestone 4: skill evidence, from which mastery
+// and the review schedule are computed (src/mastery.ts).
 // For now every course belongs to one student and is private to them.
 
 // One row per student. Name and email stay with the sign-in provider (Clerk);
@@ -264,6 +265,39 @@ export const stageResponses = pgTable(
   (t) => [index("stage_responses_attempt_idx").on(t.attemptId, t.createdAt)],
 );
 
+export const evidenceOutcome = pgEnum("evidence_outcome", ["correct", "partly", "incorrect"]);
+
+// One piece of evidence about one skill: how the student did on a solve step
+// that uses it, the first time that step was checked in an attempt. A hint or a
+// smaller problem asked for before the step was checked counts as incorrect.
+// Mastery estimates and review dates are computed from these rows and the
+// finished attempts, never stored, so they always match the history.
+export const skillEvidence = pgTable(
+  "skill_evidence",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    attemptId: uuid("attempt_id")
+      .notNull()
+      .references(() => attempts.id, { onDelete: "cascade" }),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+    // The solve step, counting real steps from 0.
+    stepPosition: integer("step_position").notNull(),
+    outcome: evidenceOutcome("outcome").notNull(),
+    // check: the tutor's verdict. hint: asked for a hint first. smaller: branched to a smaller problem first.
+    source: text("source").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("skill_evidence_step_unique").on(t.attemptId, t.stepPosition, t.skillId),
+    index("skill_evidence_owner_idx").on(t.ownerId, t.skillId),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Course = typeof courses.$inferSelect;
@@ -272,3 +306,4 @@ export type Question = typeof questions.$inferSelect;
 export type Step = typeof steps.$inferSelect;
 export type Attempt = typeof attempts.$inferSelect;
 export type StageResponse = typeof stageResponses.$inferSelect;
+export type SkillEvidence = typeof skillEvidence.$inferSelect;

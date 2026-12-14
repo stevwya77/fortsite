@@ -4,6 +4,7 @@ import { z } from "zod";
 import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
 import { schema, type Db } from "./db";
 import { readJson, UUID, type Env } from "./http";
+import { loadProgress, pickForSkill, practiceCandidates } from "./progress";
 import type { FileStorage } from "./storage";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
@@ -12,7 +13,7 @@ import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 // feedback on it is saved as a stage response. Stuck on a step, the student
 // can branch into a smaller problem for that step's skill, two levels deep.
 
-const { attempts, stageResponses, questions, steps, stepSkills, skills, documents, courses } = schema;
+const { attempts, stageResponses, questions, steps, stepSkills, skills, documents, courses, skillEvidence } = schema;
 
 type Attempt = schema.Attempt;
 type Question = schema.Question;
@@ -96,6 +97,56 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     return Boolean(seen);
   }
 
+  /**
+   * Evidence for mastery: how a solve step went, for each skill it uses. Only
+   * the first result per step and attempt counts, so retrying after feedback
+   * doesn't inflate mastery, and asking for help first counts as a miss.
+   */
+  async function recordEvidence(
+    attempt: Attempt,
+    step: Detail["real"][number],
+    stepPosition: number,
+    outcome: schema.SkillEvidence["outcome"],
+    source: "check" | "hint" | "smaller",
+  ) {
+    const skillIds = [...new Set(step.skills.map((s) => s.skillId))];
+    if (!skillIds.length) return;
+    await db
+      .insert(skillEvidence)
+      .values(skillIds.map((skillId) => ({ ownerId: attempt.ownerId, attemptId: attempt.id, skillId, stepPosition, outcome, source })))
+      .onConflictDoNothing();
+  }
+
+  /** For a finished attempt: each skill it used, and its mastery before and after. */
+  async function skillResults(attempt: Attempt) {
+    const used = await db
+      .selectDistinct({ skillId: skillEvidence.skillId, name: skills.name })
+      .from(skillEvidence)
+      .innerJoin(skills, eq(skills.id, skillEvidence.skillId))
+      .where(eq(skillEvidence.attemptId, attempt.id));
+    const ids = used.map((u) => u.skillId);
+    const [before, after] = await Promise.all([
+      loadProgress(db, attempt.ownerId, ids, { without: attempt.id }),
+      loadProgress(db, attempt.ownerId, ids),
+    ]);
+    return used
+      .map((u) => {
+        const b = before.get(u.skillId)!;
+        const a = after.get(u.skillId)!;
+        return {
+          skillId: u.skillId,
+          name: u.name,
+          before: b.evidence ? b.known : null,
+          after: a.known,
+          phase: a.phase,
+          // Mastered now, and wasn't before this attempt.
+          mastered: a.phase !== "learn" && b.phase !== "secure" && b.phase !== "maintain",
+          due: a.due,
+        };
+      })
+      .sort((x, y) => x.name.localeCompare(y.name));
+  }
+
   const canPractice = (q: Question) => q.status === "reviewed" || q.origin === "practice";
 
   async function view(attempt: Attempt) {
@@ -165,6 +216,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         finishedAt: c.attempt.finishedAt,
       })),
       tutorAvailable: tutor !== null,
+      // Once finished: how mastery of each skill moved, and when it's next reviewed.
+      skillResults: attempt.finishedAt ? await skillResults(attempt) : null,
     };
   }
 
@@ -447,6 +500,9 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         }),
       );
     }
+    if (stage === "solve" && result.verdict !== "unchecked") {
+      await recordEvidence(w.attempt, w.detail.real[step!]!, step!, result.verdict, "check");
+    }
     try {
       const response = await saveResponse({
         id: responseId,
@@ -513,6 +569,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       if (err instanceof TutorError) return c.json({ error: err.message }, 502);
       throw err;
     }
+    if (step !== null) await recordEvidence(w.attempt, w.detail.real[step]!, step, "incorrect", "hint");
     const response = await saveResponse({
       attemptId: w.attempt.id,
       stage,
@@ -571,6 +628,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       }
     }
 
+    await recordEvidence(w.attempt, step, input.data.step, "incorrect", "smaller");
     const [child] = await db
       .insert(attempts)
       .values({
@@ -584,6 +642,78 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       })
       .returning();
     return c.json({ ...(await view(child!)), generated }, 201);
+  });
+
+  // Drill one skill: the bank's smallest question using it that wasn't
+  // practiced in the last day, or else a short problem the AI writes, based on
+  // a step that uses the skill. Starts (or picks up) an attempt focused on it.
+  app.post("/skills/:id/practice", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const id = c.req.param("id");
+    const [skill] = UUID.test(id)
+      ? await db
+          .select({ id: skills.id, name: skills.name, courseId: skills.courseId })
+          .from(skills)
+          .innerJoin(courses, eq(courses.id, skills.courseId))
+          .where(and(eq(skills.id, id), eq(courses.ownerId, user.id)))
+      : [];
+    if (!skill) return c.json({ error: "Not found" }, 404);
+
+    // Pick up an unfinished drill on this skill first.
+    const [open] = await db
+      .select()
+      .from(attempts)
+      .where(
+        and(
+          eq(attempts.ownerId, user.id),
+          eq(attempts.focusSkillId, skill.id),
+          isNull(attempts.parentAttemptId),
+          isNull(attempts.finishedAt),
+        ),
+      )
+      .orderBy(desc(attempts.updatedAt))
+      .limit(1);
+    if (open) return c.json({ ...(await view(open)), generated: false });
+
+    const candidates = await practiceCandidates(db, user.id, skill.courseId);
+    let questionId = pickForSkill(candidates, skill.id)?.id ?? null;
+    let generated = false;
+    if (!questionId) {
+      // Base the new problem on the smallest question that uses the skill.
+      const source = candidates
+        .filter((q) => q.skillIds.includes(skill.id))
+        .sort((a, b) => a.realSteps - b.realSteps)[0];
+      if (!source) return c.json({ error: `No reviewed question in your bank uses ${skill.name} yet.` }, 404);
+      if (!tutor) {
+        return c.json({ error: `You've practiced every question that uses ${skill.name} today. Come back tomorrow.` }, 404);
+      }
+      const detail = (await questionDetail(source.id))!;
+      const step = detail.real.find((s) => s.skills.some((t) => t.skillId === skill.id))!;
+      try {
+        const problem = await tutor.smallerProblem({
+          courseName: detail.courseName,
+          prompt: detail.question.prompt,
+          step: { outline: step.outline, work: step.work },
+          skills: [skill.name],
+        });
+        if (!problem.steps.length) throw new TutorError("The AI couldn't write a practice problem. Try again.");
+        questionId = await savePractice(detail.question, problem, [skill.id]);
+        generated = true;
+      } catch (err) {
+        if (err instanceof TutorError) return c.json({ error: err.message }, 502);
+        throw err;
+      }
+    }
+    const [created] = await db
+      .insert(attempts)
+      .values({
+        ownerId: user.id,
+        questionId,
+        focusSkillId: skill.id,
+        withDecoys: await decoysDue(user.id, questionId),
+      })
+      .returning();
+    return c.json({ ...(await view(created!)), generated }, 201);
   });
 
   /** The smallest practicable question in the course that uses one of these skills. */

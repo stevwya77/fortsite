@@ -15,8 +15,9 @@ This page describes how the app is built today. It is a design commitment, not a
 | Courses, skills, questions and solution steps | App database | The student who created them |
 | Photos of handwritten work | Private S3 bucket | The student only |
 | Typed notes and work, feedback, hints, confidence ratings | App database (`attempts`, `stage_responses`) | The student only |
+| Mastery evidence (how each checked step went, per skill) | App database (`skill_evidence`) | The student only |
 
-Planned data (mastery, review history) will follow the same rule: private to the student, never shown to others, never ranked against other students.
+Mastery estimates and review dates are computed from that evidence when the student asks for them, and are never stored separately, so deleting an attempt or the account removes them too. They're private to the student, never shown to others, never ranked against other students, and never sent to the AI.
 
 ## Rules the code follows
 
