@@ -188,7 +188,7 @@ export function extractorOn(ask: Ask): QuestionExtractor {
  * Keeps only the questions this batch asked for, and fills in what the code
  * read from the headings when the AI left it out.
  */
-export function withCodeFacts(part: ExtractedExam, group: FoundQuestion[]): ExtractedExam {
+function withCodeFacts(part: ExtractedExam, group: FoundQuestion[]): ExtractedExam {
   const byNumber = new Map(group.map((q) => [q.number, q]));
   const questions = part.questions.flatMap((q) => {
     const n = labelNumber(q.label);

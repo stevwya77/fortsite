@@ -64,9 +64,9 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /courses` | Creates a course (`name`, optional `starter: "cs103"`) |
 | `GET /courses/:id` | One course with its skills and their prerequisites |
 | `DELETE /courses/:id` | Deletes a course and its skills; its uploads and questions stay |
-| `POST /courses/:id/skills` | Adds a skill (`name`, `description`, `layer` 1 to 6, `requires`) |
+| `POST /courses/:id/skills` | Adds a skill (`name`, `description`, `unit`, `layer` 1 to 6, `requires`) |
 | `GET /courses/:id/questions` | The course's question bank, optionally `?skillId=` |
-| `PATCH /skills/:id` | Edits a skill |
+| `PATCH /skills/:id` | Edits a skill (any of the fields above) |
 | `DELETE /skills/:id` | Deletes a skill and its tags |
 | `GET /questions/:id` | One question with its steps |
 | `PUT /questions/:id` | Saves a reviewed or corrected question and all its steps, and its exact answer key if it has one |
@@ -169,3 +169,9 @@ Mastery and review dates aren't stored; they're computed from `skill_evidence` a
 4. **Mastery and reviews** (done): per-skill mastery, spaced reviews per skill, "next up" picks, the skill map.
 5. **Modes:** cram mode (ranked by exam weight) and study-along mode (from a syllabus).
 6. **Engagement:** exam readiness estimate, "crack repaired" moments, reminders without penalties.
+
+### Backlog
+
+Ideas to pick up later, not tied to a milestone yet:
+
+- After a student picks a course, offer (never require) to upload the course syllabus, so the skill graph can match how that course is taught.

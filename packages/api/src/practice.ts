@@ -23,9 +23,9 @@ const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
 const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 /** The smaller-problem loop stops here so the student doesn't get lost. */
-export const MAX_DEPTH = 2;
+const MAX_DEPTH = 2;
 /** Hints per step get more direct each time, up to this many. */
-export const MAX_HINTS = 3;
+const MAX_HINTS = 3;
 
 const WORK_STAGES = ["setup", "solve", "check"] as const;
 const STAGES_AFTER_OUTLINE = new Set(["setup", "solve", "check"]);

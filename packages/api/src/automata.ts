@@ -42,7 +42,7 @@ export type CheckResult =
   | { result: "invalid"; error: string };
 
 /** Thrown with a message that's safe and useful to show the student. */
-export class AnswerFormatError extends Error {}
+class AnswerFormatError extends Error {}
 
 const EPSILON_WORDS = new Set(["ε", "eps", "epsilon", "λ"]);
 
