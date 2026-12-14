@@ -12,7 +12,8 @@ export const api = new sst.aws.Function("Api", {
       allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
     },
   },
-  runtime: "nodejs20.x",
+  // Node 20 reached end of life in April 2026, and Lambda is retiring it.
+  runtime: "nodejs22.x",
   // Splitting an exam with the AI can take several minutes, and the request
   // waits for it. Function URLs allow up to 15 minutes.
   timeout: "10 minutes",

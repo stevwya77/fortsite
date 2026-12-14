@@ -17,7 +17,6 @@
     "db:migrate": "sst shell -- bun run --cwd packages/api db:migrate"
   },
   "devDependencies": {
-    "@tsconfig/node22": "^22",
     "typescript": "^5"
   },
   "dependencies": {

@@ -1,0 +1,88 @@
+import { describe, expect, test } from "bun:test";
+import { AiError, createAi, type Ask, type AskRequest } from "./ai";
+import { ExtractionError, extractorOn } from "./extract";
+import { TutorError, tutorOn } from "./tutor";
+
+/** An Ask that records each request and then fails or answers as told. */
+function fakeAsk(result: AiError | unknown) {
+  const requests: AskRequest<any>[] = [];
+  const ask = (async (request: AskRequest<any>) => {
+    requests.push(request);
+    if (result instanceof AiError) throw result;
+    return result;
+  }) as Ask;
+  return { ask, requests };
+}
+
+const file = { bytes: new Uint8Array([1, 2, 3]), contentType: "application/pdf" };
+const extractInput = { file, kind: "exam", courseName: "CS103", existingSkills: [] };
+
+describe("choosing the AI", () => {
+  test("returns nothing without a key", () => {
+    const options = { label: "Test", timeoutMs: 1000 };
+    expect(createAi({}, options)).toBeNull();
+    expect(createAi({ anthropic: " ", gemini: "" }, options)).toBeNull();
+    expect(createAi({ gemini: "g-key" }, options)).not.toBeNull();
+    expect(createAi({ anthropic: "a-key" }, options)).not.toBeNull();
+  });
+});
+
+describe("extractor on the shared AI call", () => {
+  test("sends the file and instructions, and returns the parsed exam", async () => {
+    const exam = { questions: [], newSkills: [] };
+    const { ask, requests } = fakeAsk(exam);
+    expect(await extractorOn(ask).extract(extractInput)).toEqual(exam);
+    expect(requests[0]!.parts[0]).toEqual({ file });
+    expect(requests[0]!.effort).toBe("high");
+  });
+
+  test("rejects file types the AI can't read without calling it", async () => {
+    const { ask, requests } = fakeAsk({});
+    const heic = { ...extractInput, file: { ...file, contentType: "image/heic" } };
+    await expect(extractorOn(ask).extract(heic)).rejects.toThrow(ExtractionError);
+    expect(requests).toHaveLength(0);
+  });
+
+  test("words each failure for the student", async () => {
+    const cases = [
+      ["rate_limit", "The free AI's daily or per-minute limit is used up. Try again later."],
+      ["too_long", "This document is too long to split in one go. Try uploading fewer pages."],
+      ["refused", "The AI declined to process this document."],
+    ] as const;
+    for (const [reason, message] of cases) {
+      const { ask } = fakeAsk(new AiError(reason));
+      const err = await extractorOn(ask).extract(extractInput).catch((e) => e);
+      expect(err).toBeInstanceOf(ExtractionError);
+      expect(err.message).toBe(message);
+    }
+  });
+});
+
+describe("tutor on the shared AI call", () => {
+  test("returns the feedback and words failures for the student", async () => {
+    const unpack = { courseName: "CS103", prompt: "Prove it.", goal: "g", givens: "x" };
+    const feedback = { verdict: "correct", feedback: "Both notes are complete." };
+    expect(await tutorOn(fakeAsk(feedback).ask).checkUnpack(unpack)).toEqual(feedback as any);
+
+    const err = await tutorOn(fakeAsk(new AiError("busy")).ask).checkUnpack(unpack).catch((e) => e);
+    expect(err).toBeInstanceOf(TutorError);
+    expect(err.message).toBe("The AI tutor is busy. Try again in a minute.");
+  });
+
+  test("sends the photo of the student's work as a file", async () => {
+    const { ask, requests } = fakeAsk({ verdict: "partly", feedback: "Step 2 is missing a case." });
+    const photo = { bytes: new Uint8Array([9]), contentType: "image/jpeg" };
+    await tutorOn(ask).checkWork({
+      courseName: "CS103",
+      prompt: "Prove it.",
+      solution: [{ outline: "Induct on n", work: "..." }],
+      stage: "solve",
+      step: 0,
+      goal: "g",
+      givens: "x",
+      text: "",
+      photo,
+    });
+    expect(requests[0]!.parts).toContainEqual({ file: photo });
+  });
+});
