@@ -8,7 +8,7 @@ import type { Feedback, PracticeProblem, Tutor } from "./tutor";
 // Tests run against a real (embedded) Postgres, fake storage, fake sign-in and
 // a fake AI, so they need no AWS, no Clerk, no Anthropic and no network.
 
-export const TOKENS: Record<string, string> = {
+const TOKENS: Record<string, string> = {
   "token-alex": "clerk_alex",
   "token-sam": "clerk_sam",
 };

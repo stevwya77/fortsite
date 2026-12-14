@@ -20,7 +20,7 @@ const { users, documents, documentKind, courses, skills, skillPrerequisites, que
  * encoding), so files stay under 4 MB until uploads go straight to S3.
  */
 export const MAX_UPLOAD_BYTES = 4 * 1024 * 1024;
-export const ALLOWED_TYPES = new Set([
+const ALLOWED_TYPES = new Set([
   "application/pdf",
   "image/png",
   "image/jpeg",
@@ -29,7 +29,7 @@ export const ALLOWED_TYPES = new Set([
 ]);
 
 /** An extraction still "running" after this long is treated as crashed and can be restarted. */
-export const EXTRACTION_STALE_MS = 12 * 60 * 1000;
+const EXTRACTION_STALE_MS = 12 * 60 * 1000;
 
 export type AppDeps = {
   db: Db;

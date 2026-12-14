@@ -276,7 +276,7 @@ export function planNext(
 }
 
 /** Skills of one course, with prerequisites. */
-export async function courseSkillInfo(db: Db, courseId: string): Promise<SkillInfo[]> {
+async function courseSkillInfo(db: Db, courseId: string): Promise<SkillInfo[]> {
   const rows = await db
     .select({ id: skills.id, name: skills.name, layer: skills.layer })
     .from(skills)

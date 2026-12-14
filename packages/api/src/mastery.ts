@@ -24,7 +24,7 @@ export const MASTERED = 0.95;
  * A skill whose memory lasts this many days (FSRS stability) has moved from
  * Secure to Maintain. 21 days is the usual "mature" line in spaced repetition.
  */
-export const MAINTAIN_DAYS = 21;
+const MAINTAIN_DAYS = 21;
 
 // Whole days between reviews: a review is a full question, so same-day
 // learning steps don't fit. No fuzz, so dates are predictable and testable.

@@ -10,7 +10,7 @@ import {
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 /** Links to private files expire quickly; the app asks for a fresh one each time. */
-export const SIGNED_URL_SECONDS = 5 * 60;
+const SIGNED_URL_SECONDS = 5 * 60;
 
 export type FileStorage = {
   put(key: string, file: File): Promise<void>;
