@@ -192,7 +192,6 @@ describe("the skill map", () => {
 
     // Sam can't see Alex's progress, and Sam's own course starts empty.
     expect((await ctx.send("token-sam", "GET", `/courses/${course.id}/progress`)).status).toBe(404);
-    expect((await ctx.send("token-sam", "GET", `/courses/${course.id}/next`)).status).toBe(404);
     const sam = await bank(ctx, "token-sam");
     const samProgress = await body(await ctx.send("token-sam", "GET", `/courses/${sam.course.id}/progress`));
     expect(samProgress.skills.every((s: any) => s.evidence === 0)).toBe(true);
@@ -203,7 +202,7 @@ describe("what's next", () => {
   test("new questions first; later, due reviews and weak skills", async () => {
     const { ctx } = context();
     const { course, byLabel, skillId } = await bank(ctx);
-    const next = async () => body(await ctx.send("token-alex", "GET", `/courses/${course.id}/next`));
+    const next = async () => (await body(await ctx.send("token-alex", "GET", `/courses/${course.id}/progress`))).next;
 
     const start = await next();
     expect(start.items.every((i: any) => i.kind === "new")).toBe(true);
@@ -238,7 +237,7 @@ describe("what's next", () => {
     const { ctx } = context();
     const { course, byLabel } = await bank(ctx);
     const id = await ready(ctx, byLabel("3").id);
-    const { items } = await body(await ctx.send("token-alex", "GET", `/courses/${course.id}/next`));
+    const { items } = (await body(await ctx.send("token-alex", "GET", `/courses/${course.id}/progress`))).next;
     expect(items[0]).toMatchObject({ kind: "continue", questionId: byLabel("3").id, attemptId: id });
   });
 });

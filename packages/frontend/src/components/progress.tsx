@@ -60,11 +60,8 @@ export function Study({
 
   const load = useCallback(async () => {
     try {
-      const [n, p] = await Promise.all([
-        api<NextUp>(`/courses/${course.id}/next`),
-        api<{ skills: SkillProgress[]; mastered: number }>(`/courses/${course.id}/progress`),
-      ])
-      setNext(n)
+      const p = await api<{ skills: SkillProgress[]; mastered: number; next: NextUp }>(`/courses/${course.id}/progress`)
+      setNext(p.next)
       setProgress(p.skills)
       setMastered(p.mastered)
     } catch (err) {

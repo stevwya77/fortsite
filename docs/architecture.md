@@ -83,8 +83,7 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
 | `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4); the finished attempt shows how each skill moved |
-| `GET /courses/:id/progress` | Mastery, phase and next review date for every skill in a course (the skill map) |
-| `GET /courses/:id/next` | What to practice next, each with its reason |
+| `GET /courses/:id/progress` | Everything the Study tab shows: mastery, phase and next review date for every skill in a course (the skill map), and what to practice next, each with its reason |
 | `POST /skills/:id/practice` | Drills one skill: the bank's smallest question using it that wasn't practiced today, else a short problem the AI writes |
 
 Uploads are capped at 4 MB because Lambda limits request size. Larger files will need direct-to-S3 uploads later.
@@ -129,7 +128,7 @@ Every skill's mastery and review date are computed from the student's history, n
 
 **Reviews** use FSRS (the ts-fsrs library), per skill. The first time a skill is mastered it gets a schedule, counted as a good first review. After that, each finished attempt that used the skill is a review, graded from how it went: a wrong step is Again; half-right work, a revealed outline or low confidence is Hard; all right is Good; all right, certain and with no hints is Easy. Reviews are whole days apart, since each one is a full question.
 
-**Next up** (`GET /courses/:id/next`) picks, in order: an unfinished question; up to 3 reviews, each the question covering the most due skills (one question reviews several), skipping questions practiced in the last day; up to 3 weak skills, lowest layer first, each traced down to a weaker prerequisite that's also being learned, or to a quick check of a prerequisite never practiced; then up to 3 questions not tried yet, foundations first. A weak skill is drilled with the bank's question that uses it with the fewest steps, or a short problem the AI writes when every such question was practiced today.
+**Next up** (the `next` part of `GET /courses/:id/progress`) picks, in order: an unfinished question; up to 3 reviews, each the question covering the most due skills (one question reviews several), skipping questions practiced in the last day; up to 3 weak skills, lowest layer first, each traced down to a weaker prerequisite that's also being learned, or to a quick check of a prerequisite never practiced; then up to 3 questions not tried yet, foundations first. A weak skill is drilled with the bank's question that uses it with the fewest steps, or a short problem the AI writes when every such question was practiced today.
 
 **The skill map** (`GET /courses/:id/progress`, the Study tab) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due and a warning when the student felt sure but got a step wrong. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
 

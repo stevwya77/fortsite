@@ -5,6 +5,7 @@ import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
 import { schema, type Db } from "./db";
 import { readJson, UUID, type Env } from "./http";
 import { loadProgress, pickForSkill, practiceCandidates } from "./progress";
+import { groupBy, insertSteps, realStepCount } from "./queries";
 import type { FileStorage } from "./storage";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
@@ -66,7 +67,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
           .innerJoin(skills, eq(skills.id, stepSkills.skillId))
           .where(inArray(stepSkills.stepId, stepRows.map((s) => s.id)))
       : [];
-    const withSkills = stepRows.map((s) => ({ ...s, skills: tags.filter((t) => t.stepId === s.id) }));
+    const tagsByStep = groupBy(tags, (t) => t.stepId);
+    const withSkills = stepRows.map((s) => ({ ...s, skills: tagsByStep.get(s.id) ?? [] }));
     return {
       question: row.question,
       courseId: row.courseId,
@@ -95,6 +97,35 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       .where(and(eq(attempts.ownerId, userId), eq(attempts.questionId, questionId), eq(attempts.outlineDone, true)))
       .limit(1);
     return Boolean(seen);
+  }
+
+  /** Starts a new attempt, deciding whether decoys are mixed in, and returns how the student sees it. */
+  async function startAttempt(values: Omit<typeof attempts.$inferInsert, "withDecoys">) {
+    const [created] = await db
+      .insert(attempts)
+      .values({ ...values, withDecoys: await decoysDue(values.ownerId, values.questionId) })
+      .returning();
+    return (await view(created!))!;
+  }
+
+  /**
+   * Has the AI write a short problem on one step's skills, and saves it in the
+   * bank next to the question the step came from. Returns its ID.
+   */
+  async function writePractice(
+    source: Question,
+    step: { outline: string; work: string },
+    courseName: string,
+    skillList: { id: string; name: string }[],
+  ) {
+    const problem = await tutor!.smallerProblem({
+      courseName,
+      prompt: source.prompt,
+      step: { outline: step.outline, work: step.work },
+      skills: skillList.map((s) => s.name),
+    });
+    if (!problem.steps.length) throw new TutorError("The AI couldn't write a practice problem. Try again.");
+    return savePractice(source, problem, skillList.map((s) => s.id));
   }
 
   /**
@@ -152,20 +183,23 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   async function view(attempt: Attempt) {
     const detail = await attemptDetail(attempt);
     if (!detail) return null;
-    const responses = await db
-      .select()
-      .from(stageResponses)
-      .where(eq(stageResponses.attemptId, attempt.id))
-      .orderBy(asc(stageResponses.createdAt));
-    const children = await db
-      .select({ attempt: attempts, label: questions.label })
-      .from(attempts)
-      .innerJoin(questions, eq(questions.id, attempts.questionId))
-      .where(eq(attempts.parentAttemptId, attempt.id))
-      .orderBy(asc(attempts.createdAt));
-    const [focus] = attempt.focusSkillId
-      ? await db.select({ name: skills.name }).from(skills).where(eq(skills.id, attempt.focusSkillId))
-      : [];
+    // These don't depend on each other, so they run at the same time.
+    const [responses, children, [focus]] = await Promise.all([
+      db
+        .select()
+        .from(stageResponses)
+        .where(eq(stageResponses.attemptId, attempt.id))
+        .orderBy(asc(stageResponses.createdAt)),
+      db
+        .select({ attempt: attempts, label: questions.label })
+        .from(attempts)
+        .innerJoin(questions, eq(questions.id, attempts.questionId))
+        .where(eq(attempts.parentAttemptId, attempt.id))
+        .orderBy(asc(attempts.createdAt)),
+      attempt.focusSkillId
+        ? db.select({ name: skills.name }).from(skills).where(eq(skills.id, attempt.focusSkillId))
+        : Promise.resolve([]),
+    ]);
     const q = detail.question;
     return {
       attempt: {
@@ -298,11 +332,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         .limit(1);
       if (open) return c.json(await view(open));
     }
-    const [created] = await db
-      .insert(attempts)
-      .values({ ownerId: user.id, questionId: question.id, withDecoys: await decoysDue(user.id, question.id) })
-      .returning();
-    return c.json(await view(created!), 201);
+    return c.json(await startAttempt({ ownerId: user.id, questionId: question.id }), 201);
   });
 
   // Past attempts at one question (not the smaller problems inside them).
@@ -613,14 +643,12 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         return c.json({ error: "No smaller question in your bank uses this step's skill yet." }, 404);
       }
       try {
-        const problem = await tutor.smallerProblem({
-          courseName: w.detail.courseName,
-          prompt: w.detail.question.prompt,
-          step: { outline: step.outline, work: step.work },
-          skills: step.skills.map((s) => s.name),
-        });
-        if (!problem.steps.length) throw new TutorError("The AI couldn't write a smaller problem. Try again.");
-        questionId = await savePractice(w.detail.question, problem, skillIds);
+        questionId = await writePractice(
+          w.detail.question,
+          step,
+          w.detail.courseName,
+          step.skills.map((s) => ({ id: s.skillId, name: s.name })),
+        );
         generated = true;
       } catch (err) {
         if (err instanceof TutorError) return c.json({ error: err.message }, 502);
@@ -629,19 +657,15 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     }
 
     await recordEvidence(w.attempt, step, input.data.step, "incorrect", "smaller");
-    const [child] = await db
-      .insert(attempts)
-      .values({
-        ownerId: w.user.id,
-        questionId,
-        parentAttemptId: w.attempt.id,
-        parentStep: input.data.step,
-        focusSkillId: skillIds[0] ?? null,
-        depth: w.attempt.depth + 1,
-        withDecoys: await decoysDue(w.user.id, questionId),
-      })
-      .returning();
-    return c.json({ ...(await view(child!)), generated }, 201);
+    const child = await startAttempt({
+      ownerId: w.user.id,
+      questionId,
+      parentAttemptId: w.attempt.id,
+      parentStep: input.data.step,
+      focusSkillId: skillIds[0] ?? null,
+      depth: w.attempt.depth + 1,
+    });
+    return c.json({ ...child, generated }, 201);
   });
 
   // Drill one skill: the bank's smallest question using it that wasn't
@@ -690,35 +714,20 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       const detail = (await questionDetail(source.id))!;
       const step = detail.real.find((s) => s.skills.some((t) => t.skillId === skill.id))!;
       try {
-        const problem = await tutor.smallerProblem({
-          courseName: detail.courseName,
-          prompt: detail.question.prompt,
-          step: { outline: step.outline, work: step.work },
-          skills: [skill.name],
-        });
-        if (!problem.steps.length) throw new TutorError("The AI couldn't write a practice problem. Try again.");
-        questionId = await savePractice(detail.question, problem, [skill.id]);
+        questionId = await writePractice(detail.question, step, detail.courseName, [skill]);
         generated = true;
       } catch (err) {
         if (err instanceof TutorError) return c.json({ error: err.message }, 502);
         throw err;
       }
     }
-    const [created] = await db
-      .insert(attempts)
-      .values({
-        ownerId: user.id,
-        questionId,
-        focusSkillId: skill.id,
-        withDecoys: await decoysDue(user.id, questionId),
-      })
-      .returning();
-    return c.json({ ...(await view(created!)), generated }, 201);
+    const created = await startAttempt({ ownerId: user.id, questionId, focusSkillId: skill.id });
+    return c.json({ ...created, generated }, 201);
   });
 
   /** The smallest practicable question in the course that uses one of these skills. */
   async function smallerFromBank(userId: string, courseId: string, skillIds: string[], exclude: string[], maxSteps: number) {
-    const realSteps = sql<number>`(select count(*)::int from ${steps} where ${steps.questionId} = ${questions.id} and not ${steps.isDecoy})`;
+    const realSteps = realStepCount;
     const triedBefore = sql<number>`(select count(*)::int from ${attempts} where ${attempts.questionId} = ${questions.id})`;
     const rows = await db
       .select({ id: questions.id, realSteps, triedBefore })
@@ -766,24 +775,10 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         })
         .returning();
       const lines = [
-        ...problem.steps.map((s) => ({ ...s, isDecoy: false })),
-        ...problem.decoys.slice(0, 3).map((d) => ({ outline: d, work: "", isDecoy: true })),
+        ...problem.steps.map((s) => ({ outline: s.outline.slice(0, 500), work: s.work, isDecoy: false, skillIds })),
+        ...problem.decoys.slice(0, 3).map((d) => ({ outline: d.slice(0, 500), work: "", isDecoy: true, skillIds: [] })),
       ];
-      for (const [i, line] of lines.entries()) {
-        const [row] = await tx
-          .insert(steps)
-          .values({
-            questionId: question!.id,
-            position: i,
-            isDecoy: line.isDecoy,
-            outline: line.outline.slice(0, 500),
-            work: line.work,
-          })
-          .returning();
-        if (!line.isDecoy && skillIds.length) {
-          await tx.insert(stepSkills).values(skillIds.map((skillId) => ({ stepId: row!.id, skillId })));
-        }
-      }
+      await insertSteps(tx, [{ questionId: question!.id, lines }]);
       return question!.id;
     });
   }
