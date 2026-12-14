@@ -27,7 +27,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Piece | Tool | Where | Code |
 | --- | --- | --- | --- |
 | Website | React, Vite, Tailwind, shadcn/ui | CloudFront (static files) | `packages/frontend` |
-| API | Hono | AWS Lambda, us-east-2 | `packages/api/src/app.ts` |
+| API | Hono on Node 22 | AWS Lambda, us-east-2 | `packages/api/src/app.ts` |
 | Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `ClerkProvider` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |

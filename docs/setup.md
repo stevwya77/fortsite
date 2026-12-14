@@ -34,15 +34,15 @@ Open each new file in an editor and replace the placeholder:
 | `packages/api/.env` | `GEMINI_API_KEY=…` (optional, see below) |
 | `packages/frontend/.env.local` | `VITE_CLERK_PUBLISHABLE_KEY=pk_test_…` |
 
-### Get a free Gemini API key (for splitting exams)
+### Get a free Gemini API key (for the AI parts)
 
-The AI that splits exams into questions uses Google's Gemini on its free tier for now. Without a key, the app runs but the **Split into questions** button returns an error.
+The AI that splits exams into questions, and the tutor that checks work and gives hints, use Google's Gemini on its free tier for now. Without a key, the app runs, but **Split into questions** returns an error work you send while solving is saved as "not checked", and hints are off.
 
 1. Sign in at [Google AI Studio](https://aistudio.google.com) with a Google account and choose **Get API key**, then **Create API key**. No credit card is needed. Don't turn on billing unless you mean to pay.
 2. Treat the key like a password.
 3. Put it in `packages/api/.env` as `GEMINI_API_KEY=…`.
 
-The free tier has daily and per-minute limits, which are plenty for one person splitting a few exams. Google may use what you send on the free tier to improve its products, so split blank exams, not graded work with your name on it. See [privacy](privacy.md).
+The free tier has daily and per-minute limits, which are plenty for one person splitting a few exams. Solving uses more calls (one per check or hint), so a long practice session can reach the per-minute limit; wait a minute and try again. Google may use what you send on the free tier to improve its products, so split blank exams, not graded work with your name on it. See [privacy](privacy.md).
 
 ### Later: switch to Claude (paid, private)
 
@@ -50,7 +50,7 @@ The free tier has daily and per-minute limits, which are plenty for one person s
 2. Under **API keys**, create a key named "Fortsite". It starts with `sk-ant-` and is shown once.
 3. Put it in `packages/api/.env` as `ANTHROPIC_API_KEY=…`, and for AWS run `bunx sst secret set AnthropicApiKey sk-ant-…`. Claude is used whenever this key is set.
 
-Splitting one exam costs roughly 30 to 60 cents with Claude Opus 5.5, depending on its length. That's an estimate; the Console's usage page shows the real figure.
+Splitting one exam costs roughly 30 to 60 cents with Claude Opus 5.5, depending on its length. Each check or hint while solving is a much smaller call. These are estimates; the Console's usage page shows the real figures.
 
 Check that Git ignores both files. Neither should appear in `git status`.
 
@@ -112,7 +112,7 @@ bun run deploy
 bun run db:migrate
 ```
 
-Run `bun run db:migrate` again after any deploy that adds a file to `packages/api/drizzle/`, such as the question bank tables.
+Run `bun run db:migrate` again after any deploy that adds a file to `packages/api/drizzle/`, such as the question bank or solving tables.
 
 The first deploy takes 5 to 10 minutes. It ends by printing `Frontend` (the site), `Api` and `ExamFiles` (the bucket). Open the `Frontend` URL and sign in.
 
