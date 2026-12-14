@@ -142,7 +142,7 @@ export function Documents({
                   <SplitStatus doc={doc} />
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-2">
-                  {doc.extractionStatus === 'done' && (
+                  {doc.extractionStatus !== 'idle' && (
                     <Button size="sm" onClick={() => onReview(doc.id)}>
                       Review questions
                     </Button>
@@ -287,7 +287,14 @@ function TermEditor({
 
 function SplitStatus({ doc }: { doc: StudyDocument }) {
   if (doc.extractionStatus === 'running') {
-    return <p className="mt-1 text-xs font-medium">Splitting into questions… this can take a few minutes.</p>
+    return (
+      <p className="mt-1 text-xs font-medium">
+        Splitting into questions… this can take a few minutes. Questions appear in Review as each batch finishes.
+      </p>
+    )
+  }
+  if (doc.extractionStatus === 'done' && doc.extractionError) {
+    return <p className="mt-1 text-xs text-destructive">The last split didn't finish, so the earlier questions are kept: {doc.extractionError}</p>
   }
   if (doc.extractionStatus === 'failed') {
     return <p className="mt-1 text-xs text-destructive">Couldn't split: {doc.extractionError}</p>

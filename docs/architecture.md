@@ -88,14 +88,14 @@ Uploads are capped at 4 MB because Lambda limits request size. Larger files will
 ## Splitting an exam into questions
 
 1. The student picks **Split into questions** on an upload that belongs to a course.
-2. The API marks the upload `running`, reads the file from S3 and sends it to the AI with the course name and its current skill names. Nothing about the student goes with it.
+2. The API marks the upload `running` and reads the file from S3. For a PDF, plain code (`pdf-split.ts`, no AI) reads its text and looks for numbered headings such as "Problem Two: Induction (10 Points)", "Question 3" or "4. (6 pts)". If it finds them, it groups the questions into batches of up to 4 questions and 8 pages, cuts out just those pages, and sends each batch to the AI in turn with the list of questions it should return. Points and topics read from the headings fill in anything the AI leaves out. A scan, a photo, or a PDF with no clear numbering goes to the AI whole, in one call. Either way the AI gets the course name and its current skill names, and nothing about the student.
 3. The AI returns structured JSON (checked against a schema): each question's text, points and topic; 2 to 8 solution steps, each with an outline line, the full work and 1 to 3 skill names; and 2 or 3 decoy outline lines. It reuses existing skills where it can and proposes new ones with a layer and prerequisites.
-4. The API saves everything as **draft** questions and marks the upload `done` (or `failed`, with a message safe to show).
+4. The API saves each batch as **draft** questions as soon as it arrives, and marks the upload `done` at the end (or `failed`, with a message safe to show).
 5. The student reviews each question: **Looks right** marks it reviewed, **Edit** fixes the text, reorders steps, changes skill tags or decoys.
 
 If a question's answer is a DFA, NFA or regex, the AI also writes it as an exact answer key in a plain text format (see `automata.ts`), which the student can check and edit under Review.
 
-Splitting again replaces the drafts but keeps reviewed questions and AI-written practice problems. The request waits for the AI, which usually takes 1 to 3 minutes, so the Lambda timeout is 10 minutes. The browser doesn't wait on that request; it checks the upload's status every 5 seconds. If a run is still `running` after 12 minutes it's treated as crashed and can be restarted.
+Splitting again replaces the drafts but keeps reviewed questions and AI-written practice problems. If a run fails partway (usually the free AI being busy), the batches already saved stay, and the next **Split again** only sends the questions that are still missing. If a redo of a finished upload fails before saving anything, the upload stays `done` with its earlier drafts and shows the error. The request waits for the AI, which usually takes 1 to 3 minutes, so the Lambda timeout is 10 minutes. The browser doesn't wait on that request; it checks the upload's status every 5 seconds. If a run is still `running` after 12 minutes it's treated as crashed and can be restarted.
 
 ## Solving a question
 

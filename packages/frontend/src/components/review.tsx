@@ -59,7 +59,7 @@ export function Review({
       {questions === null ? (
         <p className="text-sm text-muted-foreground">Loading…</p>
       ) : questions.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No questions were found in this document.</p>
+        <p className="text-sm text-muted-foreground">No questions yet. If this document is still being split, check back in a minute.</p>
       ) : (
         questions.map((q) => (
           <QuestionCard

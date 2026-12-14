@@ -31,7 +31,9 @@ describe("extractor on the shared AI call", () => {
   test("sends the file and instructions, and returns the parsed exam", async () => {
     const exam = { questions: [], newSkills: [] };
     const { ask, requests } = fakeAsk(exam);
-    expect(await extractorOn(ask).extract(extractInput)).toEqual(exam);
+    const saved: unknown[] = [];
+    await extractorOn(ask).extract(extractInput, async (part) => void saved.push(part));
+    expect(saved).toEqual([exam]);
     expect(requests[0]!.parts[0]).toEqual({ file });
     expect(requests[0]!.effort).toBe("high");
   });
@@ -39,7 +41,7 @@ describe("extractor on the shared AI call", () => {
   test("rejects file types the AI can't read without calling it", async () => {
     const { ask, requests } = fakeAsk({});
     const heic = { ...extractInput, file: { ...file, contentType: "image/heic" } };
-    await expect(extractorOn(ask).extract(heic)).rejects.toThrow(ExtractionError);
+    await expect(extractorOn(ask).extract(heic, async () => {})).rejects.toThrow(ExtractionError);
     expect(requests).toHaveLength(0);
   });
 
@@ -51,7 +53,7 @@ describe("extractor on the shared AI call", () => {
     ] as const;
     for (const [reason, message] of cases) {
       const { ask } = fakeAsk(new AiError(reason));
-      const err = await extractorOn(ask).extract(extractInput).catch((e) => e);
+      const err = await extractorOn(ask).extract(extractInput, async () => {}).catch((e) => e);
       expect(err).toBeInstanceOf(ExtractionError);
       expect(err.message).toBe(message);
     }

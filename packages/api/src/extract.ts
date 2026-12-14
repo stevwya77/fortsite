@@ -1,13 +1,18 @@
 import { z } from "zod";
 import { AiError, createAi, type AiFailure, type Ask } from "./ai";
+import { batches, cutPages, findQuestions, type FoundQuestion } from "./pdf-split";
 
 /**
  * Splits an uploaded exam into questions, solution steps and skills, with
  * Claude (paid, preferred) or Gemini's free tier, whichever has a key.
  * The API takes this as a dependency, so tests use a fake and never call the AI.
+ *
+ * When plain code can find the questions in a PDF (pdf-split.ts), the AI gets
+ * a few questions' pages at a time, and each batch is handed to `save` as soon
+ * as it's done. Otherwise the whole file goes in one call and `save` runs once.
  */
 export type QuestionExtractor = {
-  extract(input: ExtractInput): Promise<ExtractedExam>;
+  extract(input: ExtractInput, save: (part: ExtractedExam) => Promise<void>): Promise<void>;
 };
 
 export type ExtractInput = {
@@ -17,6 +22,8 @@ export type ExtractInput = {
   courseName: string;
   /** The course's current skills, so the AI reuses them instead of inventing near-duplicates. */
   existingSkills: { name: string; description: string; layer: number }[];
+  /** Question numbers already split by an earlier run that stopped partway, to skip this time. */
+  skipNumbers?: number[];
 };
 
 const ExtractedExamSchema = z.object({
@@ -62,6 +69,12 @@ export const EXTRACTABLE_TYPES = new Set(["application/pdf", "image/png", "image
 /** A failure whose message is safe to show the student. */
 export class ExtractionError extends Error {}
 
+/** The number a label starts with: "2b" and "Problem 2" give 2. */
+export function labelNumber(label: string): number | null {
+  const m = /\d+/.exec(label);
+  return m ? Number(m[0]) : null;
+}
+
 const SYSTEM_PROMPT = `You turn exam documents into a question bank for a study app.
 
 The app breaks each question into its solution steps and tags each step with the small skills it uses, so a student can practice the exact skills they are weak at. Students later put the outline lines in order before solving, with your decoy lines mixed in.
@@ -80,11 +93,21 @@ Rules:
 - Skip cover pages, instructions and honor code text.
 - Use Markdown. Write inline math between single $ signs, like $P(k)$. Write display math (grammars, aligned equations, multi-line formulas) as its own block: a line containing only $$, the LaTeX, then a line containing only $$. Never put text on the same line as a $$. Outline lines and decoys use inline math only.`;
 
-function instructions({ kind, courseName, existingSkills }: ExtractInput) {
-  const skillList = existingSkills.length
+function skillList(existingSkills: ExtractInput["existingSkills"]) {
+  return existingSkills.length
     ? existingSkills.map((s) => `- ${s.name} (layer ${s.layer}): ${s.description}`).join("\n")
     : "(none yet)";
-  return `Course: ${courseName}\nDocument type: ${kind.replace("_", " ")}\n\nThe course's existing skills:\n${skillList}\n\nSplit this document into questions, steps and skills.`;
+}
+
+function instructions({ kind, courseName, existingSkills }: ExtractInput) {
+  return `Course: ${courseName}\nDocument type: ${kind.replace("_", " ")}\n\nThe course's existing skills:\n${skillList(existingSkills)}\n\nSplit this document into questions, steps and skills.`;
+}
+
+function batchInstructions({ kind, courseName, existingSkills }: ExtractInput, batch: FoundQuestion[]) {
+  const list = batch
+    .map((q) => `- Question ${q.number}${q.title ? `: ${q.title}` : ""}${q.points != null ? ` (${q.points} points)` : ""}`)
+    .join("\n");
+  return `Course: ${courseName}\nDocument type: ${kind.replace("_", " ")}\n\nThe course's existing skills:\n${skillList(existingSkills)}\n\nThese pages are an excerpt of the document. Split only these questions from it:\n${list}\n\nSkip any other question that appears on these pages; it is handled separately. Label each question with its number, such as "${batch[0]!.number}", or its number and letter for lettered parts, such as "${batch[0]!.number}a". If the excerpt includes a solution to one of these questions, follow it.`;
 }
 
 function checkType(contentType: string) {
@@ -110,23 +133,71 @@ export function createExtractor(keys: { anthropic?: string; gemini?: string }): 
 }
 
 export function extractorOn(ask: Ask): QuestionExtractor {
+  const call = async (file: ExtractInput["file"], text: string) => {
+    try {
+      return await ask({
+        schema: ExtractedExamSchema,
+        system: SYSTEM_PROMPT,
+        parts: [{ file }, { text }],
+        effort: "high",
+        maxTokens: 64000,
+      });
+    } catch (err) {
+      if (err instanceof AiError) throw new ExtractionError(MESSAGES[err.reason]);
+      throw err;
+    }
+  };
+
   return {
-    async extract(input) {
+    async extract(input, save) {
       checkType(input.file.contentType);
-      try {
-        const exam = await ask({
-          schema: ExtractedExamSchema,
-          system: SYSTEM_PROMPT,
-          parts: [{ file: input.file }, { text: instructions(input) }],
-          effort: "high",
-          maxTokens: 64000,
-        });
-        console.log(`Extraction done: ${exam.questions.length} questions`);
-        return exam;
-      } catch (err) {
-        if (err instanceof AiError) throw new ExtractionError(MESSAGES[err.reason]);
-        throw err;
+      const found = input.file.contentType === "application/pdf" ? await findQuestions(input.file.bytes) : null;
+      if (!found) {
+        const exam = await call(input.file, instructions(input));
+        console.log(`Extraction done in one call: ${exam.questions.length} questions`);
+        await save(exam);
+        return;
       }
+
+      const skip = new Set(input.skipNumbers ?? []);
+      const groups = batches(found.filter((q) => !skip.has(q.number)));
+      console.log(`Extraction: code found ${found.length} questions, splitting in ${groups.length} batches`);
+      // Skills added by one batch are offered to the next, so they're reused.
+      const skills = [...input.existingSkills];
+      for (const group of groups) {
+        const pages = [...new Set(group.flatMap((q) => q.pages))].sort((a, b) => a - b);
+        const bytes = await cutPages(input.file.bytes, pages);
+        const part = await call(
+          { bytes, contentType: "application/pdf" },
+          batchInstructions({ ...input, existingSkills: skills }, group),
+        );
+        await save(withCodeFacts(part, group));
+        for (const s of part.newSkills) skills.push({ name: s.name, description: s.description, layer: s.layer });
+      }
+      console.log("Extraction done in batches");
     },
   };
+}
+
+/**
+ * Keeps only the questions this batch asked for, and fills in what the code
+ * read from the headings when the AI left it out.
+ */
+export function withCodeFacts(part: ExtractedExam, group: FoundQuestion[]): ExtractedExam {
+  const byNumber = new Map(group.map((q) => [q.number, q]));
+  const questions = part.questions.flatMap((q) => {
+    const n = labelNumber(q.label);
+    const found = n == null ? undefined : byNumber.get(n);
+    if (!found) return [];
+    const whole = q.label.trim() === String(n);
+    return [
+      {
+        ...q,
+        label: q.label.trim().replace(/^\D+(?=\d)/, ""),
+        points: q.points ?? (whole ? found.points : null),
+        topic: q.topic ?? found.title,
+      },
+    ];
+  });
+  return { ...part, questions };
 }
