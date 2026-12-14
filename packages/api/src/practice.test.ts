@@ -93,6 +93,17 @@ async function start(ctx: ReturnType<typeof setup>, questionId: string, token = 
   return { status: res.status, view: await body(res) };
 }
 
+/**
+ * Starts a fresh attempt after the student has already seen the right outline
+ * once (by revealing it), so decoys are mixed into the bank.
+ */
+async function startWithDecoys(ctx: ReturnType<typeof setup>, questionId: string, token = "token-alex") {
+  const first = await start(ctx, questionId, token);
+  await ctx.send(token, "POST", `/attempts/${first.view.attempt.id}/outline/reveal`);
+  const res = await ctx.send(token, "POST", `/questions/${questionId}/attempts`, { fresh: true });
+  return { status: res.status, view: await body(res) };
+}
+
 /** Moves an attempt past unpack and outline. */
 async function throughOutline(ctx: ReturnType<typeof setup>, view: any, realOutlines: string[]) {
   const id = view.attempt.id;
@@ -127,7 +138,7 @@ describe("starting an attempt", () => {
   test("the attempt never sends the solution's work or which lines are decoys", async () => {
     const { ctx } = context();
     const { questions } = await bank(ctx);
-    const { view } = await start(ctx, questions[0].id);
+    const { view } = await startWithDecoys(ctx, questions[0].id);
     const text = JSON.stringify(view);
     expect(text).not.toContain("SECRET-WORK");
     expect(text).not.toContain("isDecoy");
@@ -137,13 +148,54 @@ describe("starting an attempt", () => {
     const realOrder = view.outlineBank.map((l: any) => l.outline).filter((o: string) => !o.includes("$n^2$ is odd"));
     expect(realOrder).not.toEqual(exam.questions[0]!.steps.map((s) => s.outline));
   });
+
+  test("decoys fade in: none the first time, mixed in once the right outline has been seen", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const q = questions[0];
+    const decoy = "Assume $n^2$ is odd";
+
+    // First time: only the real steps, and the bank says nothing doesn't belong.
+    const first = await start(ctx, q.id);
+    expect(first.view.attempt.withDecoys).toBe(false);
+    expect(first.view.outlineBank.map((l: any) => l.outline)).not.toContain(decoy);
+    expect(first.view.outlineBank).toHaveLength(3);
+
+    // A second attempt before ever seeing the right order still has no decoys.
+    const second = await body(await ctx.send("token-alex", "POST", `/questions/${q.id}/attempts`, { fresh: true }));
+    expect(second.attempt.withDecoys).toBe(false);
+
+    // Putting the outline in order on the first attempt...
+    await throughOutline(ctx, first.view, exam.questions[0]!.steps.map((s) => s.outline));
+    // ...doesn't change attempts already started (their bank stays the same)...
+    const secondAgain = await body(await ctx.send("token-alex", "GET", `/attempts/${second.attempt.id}`));
+    expect(secondAgain.outlineBank).toHaveLength(3);
+    // ...but the next one mixes the decoys in.
+    const third = await body(await ctx.send("token-alex", "POST", `/questions/${q.id}/attempts`, { fresh: true }));
+    expect(third.attempt.withDecoys).toBe(true);
+    expect(third.outlineBank.map((l: any) => l.outline)).toContain(decoy);
+    expect(third.outlineBank).toHaveLength(4);
+
+    // Another student's history doesn't count: Sam starts without decoys on their own copy.
+    const sam = await bank(ctx, { token: "token-sam" });
+    const samFirst = await start(ctx, sam.questions[0].id, "token-sam");
+    expect(samFirst.view.attempt.withDecoys).toBe(false);
+  });
+
+  test("a question without decoys never says some lines don't belong", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const q = questions.find((x) => !x.steps.some((s: any) => s.isDecoy));
+    const { view } = await startWithDecoys(ctx, q.id);
+    expect(view.attempt.withDecoys).toBe(false);
+  });
 });
 
 describe("the five stages", () => {
   test("unpack, outline, set up, solve and check, end to end", async () => {
     const { ctx, tutor } = context();
     const { questions } = await bank(ctx);
-    const { view } = await start(ctx, questions[0].id);
+    const { view } = await startWithDecoys(ctx, questions[0].id);
     const id = view.attempt.id;
 
     // Can't skip ahead without the notes.
@@ -232,7 +284,9 @@ describe("the five stages", () => {
 
     // A finished attempt is read-only; practicing again starts a new one.
     expect((await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "check", text: "x" })).status).toBe(409);
-    expect((await start(ctx, questions[0].id)).status).toBe(201);
+    const again = await start(ctx, questions[0].id);
+    expect(again.view.attempt.id).not.toBe(id);
+    expect(again.view.attempt.finishedAt).toBeNull();
   });
 
   test("DFA answers are checked exactly, without the AI", async () => {

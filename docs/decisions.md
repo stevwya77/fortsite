@@ -2,6 +2,10 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: Decoys fade in, and review hides the answer
+**Options:** always mix decoys into the outline bank; leave them out the first time through a question; drop them. Separately: show the solution and decoys on the review screen, or hide them behind a button.
+**Why:** Distractors in Parsons-style ordering problems make novices slower without always helping them learn more (Harms et al., ICER 2016), but decoys that match real mistakes help students tell a right move from a tempting wrong one. So the first time through a question has only the real steps, and decoys join once the student has seen the right order. Whoever uploads an exam also reviews and practices it, so the review screen keeps the solution, answer key and decoys hidden until **Show answer** is pressed.
+
 ### 2026-12-14: Code finds the questions, the AI gets them in small batches
 **Options:** keep sending the whole exam in one AI call; have code find the questions but still send the whole file; have code find the questions and send a few at a time.
 **Why:** Writing solution steps, skill tags and decoys needs reasoning, so the AI still does that. But finding where each question starts doesn't: exams number their questions, and most PDFs have a text layer. Plain code reads the text, finds the numbered headings (and a separate solutions section, if any), and sends the AI only the pages of up to 4 questions per call. Smaller calls are less likely to time out or hit "overloaded" on Gemini's free tier, a failure only loses one batch, finished batches are saved right away, and the next run picks up the missing questions instead of starting over. Since the code tells the AI exactly which questions to return, it can't skip or invent a question. Scans, photos and unnumbered PDFs still go to the AI whole, as before. The total AI work per exam is about the same; this mainly makes it more reliable on the free tier.

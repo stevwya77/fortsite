@@ -76,10 +76,30 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   }
   type Detail = NonNullable<Awaited<ReturnType<typeof questionDetail>>>;
 
+  /** A question's detail as one attempt sees it: without decoys if the attempt leaves them out. */
+  async function attemptDetail(attempt: Attempt) {
+    const detail = await questionDetail(attempt.questionId);
+    return detail && !attempt.withDecoys ? { ...detail, decoys: [] } : detail;
+  }
+
+  /**
+   * Decoys fade in: the first time a student orders a question's outline, the
+   * bank holds only the real steps. Once they've seen the right order (put it
+   * together or revealed it) on an earlier attempt, decoys are mixed in.
+   */
+  async function decoysDue(userId: string, questionId: string) {
+    const [seen] = await db
+      .select({ id: attempts.id })
+      .from(attempts)
+      .where(and(eq(attempts.ownerId, userId), eq(attempts.questionId, questionId), eq(attempts.outlineDone, true)))
+      .limit(1);
+    return Boolean(seen);
+  }
+
   const canPractice = (q: Question) => q.status === "reviewed" || q.origin === "practice";
 
   async function view(attempt: Attempt) {
-    const detail = await questionDetail(attempt.questionId);
+    const detail = await attemptDetail(attempt);
     if (!detail) return null;
     const responses = await db
       .select()
@@ -108,6 +128,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         givensNote: attempt.givensNote,
         outlineDone: attempt.outlineDone,
         outlineRevealed: attempt.outlineRevealed,
+        // Whether some lines in the outline bank don't belong (never which ones).
+        withDecoys: detail.decoys.length > 0,
         confidence: attempt.confidence,
         createdAt: attempt.createdAt,
         finishedAt: attempt.finishedAt,
@@ -223,7 +245,10 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         .limit(1);
       if (open) return c.json(await view(open));
     }
-    const [created] = await db.insert(attempts).values({ ownerId: user.id, questionId: question.id }).returning();
+    const [created] = await db
+      .insert(attempts)
+      .values({ ownerId: user.id, questionId: question.id, withDecoys: await decoysDue(user.id, question.id) })
+      .returning();
     return c.json(await view(created!), 201);
   });
 
@@ -269,7 +294,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const found = await ownedAttempt(authUserId, id);
     if (!found) return { error: "Not found", status: 404 as const };
     if (found.attempt.finishedAt) return { error: "This attempt is finished. Start a new one to practice again.", status: 409 as const };
-    const detail = await questionDetail(found.attempt.questionId);
+    const detail = await attemptDetail(found.attempt);
     if (!detail) return { error: "Not found", status: 404 as const };
     return { ...found, detail };
   }
@@ -555,6 +580,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         parentStep: input.data.step,
         focusSkillId: skillIds[0] ?? null,
         depth: w.attempt.depth + 1,
+        withDecoys: await decoysDue(w.user.id, questionId),
       })
       .returning();
     return c.json({ ...(await view(child!)), generated }, 201);
