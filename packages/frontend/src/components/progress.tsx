@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { AlertTriangle, Clock } from 'lucide-react'
+import { flushSync } from 'react-dom'
+import { AlertTriangle, ArrowLeft, Clock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { whenDue } from '@/lib/utils'
 import { json, useApi, type AttemptView, type Course, type NextItem, type NextUp, type Phase, type Skill, type SkillProgress } from '@/lib/api'
-
-const LAYERS = [6, 5, 4, 3, 2, 1]
 
 const KIND_LABEL: Record<NextItem['kind'], string> = {
   continue: 'Pick up',
@@ -27,7 +26,7 @@ const PHASE_HELP: Record<Phase, string> = {
   maintain: 'Mastered and lasting. Reviews are weeks apart now.',
 }
 
-/** Block colors on the pyramid, by phase. */
+/** Block colors on the skill map, by phase. */
 const PHASE_STYLE: Record<Phase, string> = {
   new: 'border-dashed bg-background text-muted-foreground',
   learn: 'border-amber-400 bg-amber-50 text-amber-950 dark:bg-amber-950/40 dark:text-amber-100',
@@ -39,7 +38,7 @@ const pct = (n: number) => `${Math.round(n * 100)}%`
 
 /**
  * The study screen: what to practice next, chosen from the student's
- * mastery, and the progress pyramid with its cracks.
+ * mastery, and the skill map with its cracks.
  */
 export function Study({
   course,
@@ -55,6 +54,7 @@ export function Study({
   const [progress, setProgress] = useState<SkillProgress[] | null>(null)
   const [mastered, setMastered] = useState(0.95)
   const [selected, setSelected] = useState<string | null>(null)
+  const [openUnit, setOpenUnit] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -96,6 +96,12 @@ export function Study({
 
   const name = (id: string) => skills.find((s) => s.id === id)?.name ?? 'a skill'
   const byId = new Map(progress?.map((p) => [p.skillId, p]))
+  const units = groupUnits(skills)
+  /** Opens a skill from anywhere, zooming into its unit. */
+  const jumpTo = (id: string) => {
+    const unit = unitOf(skills.find((s) => s.id === id))
+    zoom(() => (setOpenUnit(unit), setSelected(id)))
+  }
   const chosen = selected ? skills.find((s) => s.id === selected) : null
   const chosenProgress = selected ? byId.get(selected) : undefined
 
@@ -155,47 +161,22 @@ export function Study({
 
       <div className="flex flex-col gap-3">
         <div>
-          <h2 className="font-heading text-lg font-semibold">Your pyramid</h2>
+          <h2 className="font-heading text-lg font-semibold">Your skill map</h2>
           <p className="text-sm text-muted-foreground">
-            Foundations at the bottom, the skills that build on them above. Cracked blocks are skills you're still
-            learning; a clock means a review is due. Tap a block for details.
+            Each block is a unit of the course, filled with the skills it's made of. Cracked skills are ones you're
+            still learning; a clock means a review is due. Tap a unit to zoom in, and a skill for details.
           </p>
         </div>
         <Legend />
         {progress && (
-          <div className="flex flex-col gap-3">
-            {LAYERS.map((layer) => {
-              const inLayer = skills.filter((s) => s.layer === layer).sort((a, b) => a.name.localeCompare(b.name))
-              if (!inLayer.length) return null
-              return (
-                <div key={layer} className="flex flex-wrap justify-center gap-1.5" aria-label={`Layer ${layer}`}>
-                  {inLayer.map((s) => {
-                    const p = byId.get(s.id)
-                    const phase = p?.phase ?? 'new'
-                    return (
-                      <button
-                        key={s.id}
-                        onClick={() => setSelected(selected === s.id ? null : s.id)}
-                        aria-pressed={selected === s.id}
-                        title={`${s.name}: ${PHASE_LABEL[phase]}`}
-                        className={`relative flex min-h-12 w-28 flex-col justify-between overflow-hidden rounded-md border-2 px-2 py-1 text-left text-xs leading-tight ${PHASE_STYLE[phase]} ${
-                          selected === s.id ? 'ring-2 ring-foreground ring-offset-1' : ''
-                        }`}
-                      >
-                        {phase === 'learn' && <Crack />}
-                        <span className="relative line-clamp-2 font-medium">{s.name}</span>
-                        <span className="relative flex items-center gap-1 opacity-80">
-                          {p && p.evidence > 0 ? pct(p.known) : '–'}
-                          {p?.overdue && <Clock className="size-3" aria-label="Review due" />}
-                          {p?.confidentMiss && <AlertTriangle className="size-3" aria-label="Sure but wrong last time" />}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
-              )
-            })}
-          </div>
+          <SkillMap
+            units={units}
+            byId={byId}
+            open={openUnit}
+            onOpen={(unit) => zoom(() => (setOpenUnit(unit), setSelected(null)))}
+            selected={selected}
+            onSelect={(id) => setSelected(selected === id ? null : id)}
+          />
         )}
 
         {chosen && chosenProgress && (
@@ -238,9 +219,15 @@ export function Study({
             {chosen.requires.length > 0 && (
               <p className="text-muted-foreground">
                 Builds on:{' '}
-                {chosen.requires
-                  .map((id) => `${name(id)} (${PHASE_LABEL[byId.get(id)?.phase ?? 'new'].toLowerCase()})`)
-                  .join(', ')}
+                {chosen.requires.map((id, i) => (
+                  <span key={id}>
+                    {i > 0 && ', '}
+                    <button className="underline underline-offset-2 hover:text-foreground" onClick={() => jumpTo(id)}>
+                      {name(id)}
+                    </button>{' '}
+                    ({PHASE_LABEL[byId.get(id)?.phase ?? 'new'].toLowerCase()})
+                  </span>
+                ))}
               </p>
             )}
             <p className="text-muted-foreground">
@@ -292,4 +279,145 @@ function Crack() {
       <polyline points="82,0 76,12 86,19 74,29 80,40" fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" />
     </svg>
   )
+}
+
+const UNSORTED = 'Not sorted into a unit'
+const unitOf = (s: Skill | undefined) => s?.unit || UNSORTED
+
+type Unit = { name: string; skills: Skill[] }
+
+/** Skills grouped by unit, foundations first, both within and across units. */
+function groupUnits(skills: Skill[]): Unit[] {
+  const byUnit = new Map<string, Skill[]>()
+  for (const s of skills) {
+    const key = unitOf(s)
+    if (!byUnit.has(key)) byUnit.set(key, [])
+    byUnit.get(key)!.push(s)
+  }
+  const avg = (list: Skill[]) => list.reduce((n, s) => n + s.layer, 0) / list.length
+  return [...byUnit.entries()]
+    .map(([name, list]) => ({ name, skills: list.sort((a, b) => a.layer - b.layer || a.name.localeCompare(b.name)) }))
+    .sort((a, b) => Number(a.name === UNSORTED) - Number(b.name === UNSORTED) || avg(a.skills) - avg(b.skills))
+}
+
+/** Runs a state change as an animated zoom where the browser supports view transitions. */
+function zoom(change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown }
+  if (doc.startViewTransition && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    doc.startViewTransition(() => flushSync(change))
+  } else {
+    change()
+  }
+}
+
+/**
+ * The course as a map of units, each a block holding its skills. Zoomed out,
+ * every skill is a small tile colored by phase, so cracks show from afar.
+ * Zoomed into a unit, each skill is a full block with its mastery.
+ */
+function SkillMap({
+  units,
+  byId,
+  open,
+  onOpen,
+  selected,
+  onSelect,
+}: {
+  units: Unit[]
+  byId: Map<string, SkillProgress>
+  open: string | null
+  onOpen: (unit: string | null) => void
+  selected: string | null
+  onSelect: (id: string) => void
+}) {
+  const phase = (id: string) => byId.get(id)?.phase ?? 'new'
+  const openIndex = units.findIndex((u) => u.name === open)
+  const unit = units[openIndex]
+
+  if (unit) {
+    return (
+      <div
+        className="flex flex-col gap-3 rounded-xl border-2 p-3"
+        style={{ viewTransitionName: `unit-${openIndex}` }}
+      >
+        <div className="flex flex-wrap items-center gap-2">
+          <Button variant="ghost" size="sm" onClick={() => onOpen(null)}>
+            <ArrowLeft /> All units
+          </Button>
+          <h3 className="font-heading text-base font-semibold">{unit.name}</h3>
+          <span className="text-xs text-muted-foreground">{summary(unit, phase)}</span>
+        </div>
+        <p className="text-xs text-muted-foreground">Foundations first.</p>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {unit.skills.map((s) => {
+            const p = byId.get(s.id)
+            const ph = phase(s.id)
+            return (
+              <button
+                key={s.id}
+                onClick={() => onSelect(s.id)}
+                aria-pressed={selected === s.id}
+                title={`${s.name}: ${PHASE_LABEL[ph]}`}
+                className={`relative flex min-h-16 flex-col justify-between gap-1 overflow-hidden rounded-md border-2 px-2 py-1.5 text-left text-xs leading-tight ${PHASE_STYLE[ph]} ${
+                  selected === s.id ? 'ring-2 ring-foreground ring-offset-1' : ''
+                }`}
+              >
+                {ph === 'learn' && <Crack />}
+                <span className="relative font-medium">{s.name}</span>
+                <span className="relative flex items-center gap-1 opacity-80">
+                  {p && p.evidence > 0 ? pct(p.known) : 'Not practiced'}
+                  {p?.overdue && <Clock className="size-3" aria-label="Review due" />}
+                  {p?.confidentMiss && <AlertTriangle className="size-3" aria-label="Sure but wrong last time" />}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      {units.map((u, i) => {
+        const learning = u.skills.some((s) => phase(s.id) === 'learn')
+        const due = u.skills.some((s) => byId.get(s.id)?.overdue)
+        const solid = u.skills.every((s) => phase(s.id) === 'secure' || phase(s.id) === 'maintain')
+        return (
+          <button
+            key={u.name}
+            onClick={() => onOpen(u.name)}
+            style={{ viewTransitionName: `unit-${i}` }}
+            className={`flex flex-col gap-2 rounded-xl border-2 p-3 text-left hover:bg-muted/40 ${
+              learning ? 'border-amber-300' : solid ? 'border-emerald-400' : ''
+            }`}
+          >
+            <span className="flex items-start justify-between gap-2">
+              <span className="text-sm font-semibold leading-tight">{u.name}</span>
+              {due && <Clock className="mt-0.5 size-3.5 shrink-0" aria-label="A review is due" />}
+            </span>
+            <span className="flex flex-wrap gap-1" aria-hidden>
+              {u.skills.map((s) => (
+                <span
+                  key={s.id}
+                  title={s.name}
+                  className={`relative size-5 overflow-hidden rounded-sm border-2 ${PHASE_STYLE[phase(s.id)]}`}
+                >
+                  {phase(s.id) === 'learn' && <Crack />}
+                </span>
+              ))}
+            </span>
+            <span className="text-xs text-muted-foreground">{summary(u, phase)}</span>
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+function summary(unit: Unit, phase: (id: string) => Phase) {
+  const count = (...p: Phase[]) => unit.skills.filter((s) => p.includes(phase(s.id))).length
+  const mastered = count('secure', 'maintain')
+  const learning = count('learn')
+  return `${mastered} of ${unit.skills.length} mastered${learning ? ` · ${learning} cracked` : ''}`
 }

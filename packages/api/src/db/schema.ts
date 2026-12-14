@@ -85,7 +85,7 @@ export const documents = pgTable(
 );
 
 // One small skill in a course's skill graph. Layer 1 is the base of the
-// progress pyramid (foundations); higher layers build on lower ones.
+// foundations; higher layers build on lower ones.
 export const skills = pgTable(
   "skills",
   {
@@ -96,6 +96,9 @@ export const skills = pgTable(
     name: text("name").notNull(),
     description: text("description").notNull().default(""),
     layer: integer("layer").notNull().default(1),
+    // The part of the course it belongs to, such as "Logic" or "Regular languages".
+    // Groups skills on the progress map. Empty means not sorted into a unit yet.
+    unit: text("unit").notNull().default(""),
     // Who added it: the starter graph, the AI while splitting an exam, or the student.
     source: text("source").notNull().default("student"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -4,7 +4,7 @@ import { schema, type Db } from "./db";
 import { UUID, type Env } from "./http";
 import { computeProgress, isDue, MASTERED, type SkillProgress } from "./mastery";
 
-// Progress (milestone 4): per-skill mastery for the pyramid, and the "next up"
+// Progress (milestone 4): per-skill mastery for the skill map, and the "next up"
 // list that chooses what to practice. Both are computed from the student's
 // skill evidence and finished attempts by src/mastery.ts.
 
@@ -301,7 +301,7 @@ export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
     return course ? { user, course } : null;
   }
 
-  // Mastery for every skill in a course: the progress pyramid.
+  // Mastery for every skill in a course: the skill map.
   app.get("/courses/:id/progress", async (c) => {
     const found = await ownedCourse(c.get("authUserId"), c.req.param("id"));
     if (!found) return c.json({ error: "Not found" }, 404);

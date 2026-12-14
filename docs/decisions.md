@@ -2,6 +2,10 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: The progress view is a zoomable map of units, not a pyramid
+**Options:** a tapered pyramid of layers; blocks nested by prerequisites; a zoomable map of the course's units, each holding its skills.
+**Why:** Steph chose the unit map. The CS103 graph isn't pyramid-shaped (some upper layers have more skills than the base), so a pyramid either wrapped into uneven rows or squeezed names until they were unreadable, worst on a phone. Nesting by prerequisites repeats shared foundations: Direct proof would sit inside a dozen parents. Units nest cleanly, so each skill appears once. Zoomed out, each unit shows a small tile per skill, so cracks are visible from the top; zoomed in, skills are listed foundations first, and each skill links to what it builds on. Skills got a `unit` (migration 0006 fills it in for starter-graph skills). The AI picks one for skills it adds, and the student can change it. This replaces the earlier "pyramid is the Study tab" entry's picture; the Study tab itself stays.
+
 ### 2026-12-14: A due review is a full question covering the most due skills
 **Options:** a full reviewed question that uses the due skills; a short one-skill problem the AI writes per due skill; offer both each time.
 **Why:** Steph chose the full question. The concept doc says mastered skills should come back inside full questions in new contexts, so the student practices spotting when to use a skill, not just doing it. One CS103 question uses several skills, so the app picks the question that covers the most due skills, and every skill in it gets its review. It costs no AI calls. Questions practiced in the last day are skipped, so a review isn't the question just done.

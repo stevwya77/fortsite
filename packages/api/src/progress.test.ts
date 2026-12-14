@@ -5,7 +5,7 @@ import { createLocalDb } from "./db/local";
 import type { ExtractedExam } from "./extract";
 import { body, fakeExtractor, fakeTutor, pdf, setup } from "./test-helpers";
 
-// Mastery and reviews: evidence from solve steps, the progress pyramid, the
+// Mastery and reviews: evidence from solve steps, the skill map, the
 // "next up" list, and drilling one skill.
 
 let db: Db;
@@ -177,7 +177,7 @@ describe("evidence from solve steps", () => {
   });
 });
 
-describe("the progress pyramid", () => {
+describe("the skill map", () => {
   test("shows mastery per skill, and only to its owner", async () => {
     const { ctx } = context();
     const { course, byLabel, skillId } = await bank(ctx);

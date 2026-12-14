@@ -31,8 +31,10 @@ export type Skill = {
   id: string
   name: string
   description: string
-  /** 1 is the base of the pyramid. */
+  /** 1 is the foundation. */
   layer: number
+  /** The part of the course, such as "Logic". Empty if not sorted into one. */
+  unit: string
   source: 'starter' | 'ai' | 'student'
   /** IDs of skills this one builds on. */
   requires: string[]

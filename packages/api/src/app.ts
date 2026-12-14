@@ -276,6 +276,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       name: s.name,
       description: s.description,
       layer: s.layer,
+      unit: s.unit,
       source: s.source,
       requires: prereqs.filter((p) => p.skillId === s.id).map((p) => p.requiresSkillId),
     }));
@@ -312,6 +313,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
               name: s.name,
               description: s.description,
               layer: s.layer,
+              unit: s.unit,
               source: "starter",
             })),
           )
@@ -373,6 +375,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
         name: input.data.name.trim(),
         description: input.data.description?.trim() ?? "",
         layer: input.data.layer ?? 1,
+        unit: input.data.unit?.trim() ?? "",
         source: "student",
       })
       .onConflictDoNothing()
@@ -399,6 +402,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
     if (input.data.name !== undefined) changes.name = input.data.name.trim();
     if (input.data.description !== undefined) changes.description = input.data.description.trim();
     if (input.data.layer !== undefined) changes.layer = input.data.layer;
+    if (input.data.unit !== undefined) changes.unit = input.data.unit.trim();
     try {
       await db.transaction(async (tx) => {
         if (Object.keys(changes).length) await tx.update(skills).set(changes).where(eq(skills.id, skill.id));
@@ -548,14 +552,21 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       // Skills by lowercase name, creating any the AI proposed.
       const existing = await tx.select().from(skills).where(eq(skills.courseId, courseId));
       const idByName = new Map(existing.map((s) => [normalize(s.name), s.id]));
-      const skillId = async (name: string, layer = 1, description = "") => {
+      const skillId = async (name: string, layer = 1, description = "", unit = "") => {
         const key = normalize(name);
         if (!key) return null;
         const known = idByName.get(key);
         if (known) return known;
         const [created] = await tx
           .insert(skills)
-          .values({ courseId, name: name.trim().slice(0, 120), description, layer: clampLayer(layer), source: "ai" })
+          .values({
+            courseId,
+            name: name.trim().slice(0, 120),
+            description,
+            layer: clampLayer(layer),
+            unit: unit.trim().slice(0, 80),
+            source: "ai",
+          })
           .onConflictDoNothing()
           .returning();
         if (!created) return null;
@@ -565,7 +576,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 
       const newSkillIds = new Map<string, string>();
       for (const s of result.newSkills) {
-        const id = await skillId(s.name, s.layer, s.description.trim());
+        const id = await skillId(s.name, s.layer, s.description.trim(), s.unit);
         if (id) newSkillIds.set(s.name, id);
       }
       for (const s of result.newSkills) {
@@ -816,6 +827,7 @@ function publicSkill(skill: schema.Skill) {
     name: skill.name,
     description: skill.description,
     layer: skill.layer,
+    unit: skill.unit,
     source: skill.source,
   };
 }
@@ -883,6 +895,7 @@ const SkillInput = z.object({
   name,
   description: z.string().max(1000).optional(),
   layer: z.number().int().min(1).max(6).optional(),
+  unit: z.string().max(80).optional(),
   requires: z.array(z.string()).max(50).optional(),
 });
 
