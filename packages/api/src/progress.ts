@@ -1,15 +1,15 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { schema, type Db } from "./db";
-import { UUID, type Env } from "./http";
+import type { Env } from "./http";
 import { computeProgress, isDue, MASTERED, type SkillProgress } from "./mastery";
+import { courseSkills, groupBy, ownedCourse, realStepCount } from "./queries";
 
 // Progress (milestone 4): per-skill mastery for the skill map, and the "next up"
 // list that chooses what to practice. Both are computed from the student's
 // skill evidence and finished attempts by src/mastery.ts.
 
-const { attempts, courses, documents, questions, skills, skillEvidence, skillPrerequisites, stageResponses, stepSkills, steps } =
-  schema;
+const { attempts, documents, questions, skillEvidence, stageResponses, stepSkills, steps } = schema;
 
 /** A question practiced within this long isn't offered again for drilling or review. */
 export const RECENT_MS = 24 * 60 * 60 * 1000;
@@ -64,14 +64,13 @@ export type Candidate = {
 
 /** Every question in the course the student can practice, with its skills and history. */
 export async function practiceCandidates(db: Db, userId: string, courseId: string): Promise<Candidate[]> {
-  const realSteps = sql<number>`(select count(*)::int from ${steps} where ${steps.questionId} = ${questions.id} and not ${steps.isDecoy})`;
   const rows = await db
     .select({
       id: questions.id,
       label: questions.label,
       topic: questions.topic,
       origin: questions.origin,
-      realSteps,
+      realSteps: realStepCount,
     })
     .from(questions)
     .innerJoin(documents, eq(documents.id, questions.documentId))
@@ -101,15 +100,17 @@ export async function practiceCandidates(db: Db, userId: string, courseId: strin
     })
     .from(attempts)
     .where(and(eq(attempts.ownerId, userId), inArray(attempts.questionId, ids)));
+  const tagsByQuestion = groupBy(tags, (t) => t.questionId);
+  const triedByQuestion = groupBy(tried, (t) => t.questionId);
   return usable.map((r) => {
-    const mine = tried.filter((t) => t.questionId === r.id);
+    const mine = triedByQuestion.get(r.id) ?? [];
     const open = mine
       .filter((t) => !t.finishedAt && !t.parentAttemptId)
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())[0];
     const last = mine.reduce<Date | null>((m, t) => (!m || t.createdAt > m ? t.createdAt : m), null);
     return {
       ...r,
-      skillIds: tags.filter((t) => t.questionId === r.id).map((t) => t.skillId),
+      skillIds: (tagsByQuestion.get(r.id) ?? []).map((t) => t.skillId),
       lastAttemptAt: last,
       openAttemptId: open?.id ?? null,
     };
@@ -275,40 +276,25 @@ export function planNext(
   return items;
 }
 
-/** Skills of one course, with prerequisites. */
-async function courseSkillInfo(db: Db, courseId: string): Promise<SkillInfo[]> {
-  const rows = await db
-    .select({ id: skills.id, name: skills.name, layer: skills.layer })
-    .from(skills)
-    .where(eq(skills.courseId, courseId));
-  const ids = rows.map((r) => r.id);
-  const prereqs = ids.length
-    ? await db.select().from(skillPrerequisites).where(inArray(skillPrerequisites.skillId, ids))
-    : [];
-  return rows.map((r) => ({ ...r, requires: prereqs.filter((p) => p.skillId === r.id).map((p) => p.requiresSkillId) }));
-}
-
 type Deps = { db: Db; currentUser: (authUserId: string) => Promise<schema.User> };
 
 export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
-  async function ownedCourse(authUserId: string, id: string) {
-    if (!UUID.test(id)) return null;
-    const user = await currentUser(authUserId);
-    const [course] = await db
-      .select()
-      .from(courses)
-      .where(and(eq(courses.id, id), eq(courses.ownerId, user.id)));
-    return course ? { user, course } : null;
-  }
-
-  // Mastery for every skill in a course: the skill map.
+  // Everything the Study tab shows, in one request: mastery for every skill in
+  // the course (the skill map), and what to practice next with the reason for each.
   app.get("/courses/:id/progress", async (c) => {
-    const found = await ownedCourse(c.get("authUserId"), c.req.param("id"));
-    if (!found) return c.json({ error: "Not found" }, 404);
-    const skillList = await courseSkillInfo(db, found.course.id);
-    const progress = await loadProgress(db, found.user.id, skillList.map((s) => s.id));
-    const candidates = await practiceCandidates(db, found.user.id, found.course.id);
+    const user = await currentUser(c.get("authUserId"));
+    const course = await ownedCourse(db, user.id, c.req.param("id"));
+    if (!course) return c.json({ error: "Not found" }, 404);
+    const [skillList, candidates] = await Promise.all([
+      courseSkills(db, course.id),
+      practiceCandidates(db, user.id, course.id),
+    ]);
+    const progress = await loadProgress(db, user.id, skillList.map((s) => s.id));
     const now = new Date();
+
+    const questionCount = new Map<string, number>();
+    for (const q of candidates) for (const id of q.skillIds) questionCount.set(id, (questionCount.get(id) ?? 0) + 1);
+    const all = [...progress.values()];
     return c.json({
       mastered: MASTERED,
       skills: skillList.map((s) => {
@@ -326,29 +312,17 @@ export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
           reviews: p.reviews,
           lapses: p.lapses,
           confidentMiss: p.confidentMiss,
-          questionCount: candidates.filter((q) => q.skillIds.includes(s.id)).length,
+          questionCount: questionCount.get(s.id) ?? 0,
         };
       }),
-    });
-  });
-
-  // What to practice next, with the reason for each pick.
-  app.get("/courses/:id/next", async (c) => {
-    const found = await ownedCourse(c.get("authUserId"), c.req.param("id"));
-    if (!found) return c.json({ error: "Not found" }, 404);
-    const skillList = await courseSkillInfo(db, found.course.id);
-    const progress = await loadProgress(db, found.user.id, skillList.map((s) => s.id));
-    const candidates = await practiceCandidates(db, found.user.id, found.course.id);
-    const now = new Date();
-    const items = planNext(skillList, progress, candidates, now);
-    const all = [...progress.values()];
-    return c.json({
-      items,
-      counts: {
-        due: all.filter((p) => isDue(p, now)).length,
-        weak: all.filter((p) => p.phase === "learn").length,
-        untried: candidates.filter((q) => !q.lastAttemptAt && q.origin === "exam").length,
-        practicable: candidates.length,
+      next: {
+        items: planNext(skillList, progress, candidates, now),
+        counts: {
+          due: all.filter((p) => isDue(p, now)).length,
+          weak: all.filter((p) => p.phase === "learn").length,
+          untried: candidates.filter((q) => !q.lastAttemptAt && q.origin === "exam").length,
+          practicable: candidates.length,
+        },
       },
     });
   });

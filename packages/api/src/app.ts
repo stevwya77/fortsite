@@ -8,6 +8,13 @@ import { answerKeyError, type AnswerKind } from "./automata";
 import { readJson, UUID, type Env } from "./http";
 import { deletePhotos, photoKeys, practiceRoutes } from "./practice";
 import { progressRoutes } from "./progress";
+import {
+  courseSkills as loadCourseSkills,
+  groupBy,
+  insertSteps,
+  ownedCourse as loadOwnedCourse,
+  type StepLine,
+} from "./queries";
 import { STARTER_GRAPHS } from "./starter-skills";
 import type { FileStorage } from "./storage";
 import type { Tutor } from "./tutor";
@@ -66,17 +73,23 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
     await next();
   });
 
-  /** Finds the signed-in student's row, creating it on first visit. */
+  /**
+   * Finds the signed-in student's row, creating it on first visit. Every
+   * request needs it, so it looks first and writes only when the row is missing.
+   */
   async function currentUser(authUserId: string) {
+    const find = async () => (await db.select().from(users).where(eq(users.authUserId, authUserId)))[0];
+    const existing = await find();
+    if (existing) return existing;
     const [created] = await db
       .insert(users)
       .values({ authUserId })
       .onConflictDoNothing({ target: users.authUserId })
       .returning();
-    if (created) return created;
-    const [existing] = await db.select().from(users).where(eq(users.authUserId, authUserId));
-    if (!existing) throw new Error("User row missing after insert");
-    return existing;
+    // No row back means a request running at the same moment created it.
+    const user = created ?? (await find());
+    if (!user) throw new Error("User row missing after insert");
+    return user;
   }
 
   const userPrefix = (userId: string) => `users/${userId}/`;
@@ -239,14 +252,8 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   // ---------------------------------------------------------------------------
   // Courses and skills. A course and its skill graph belong to one student.
 
-  async function ownedCourse(userId: string, id: string) {
-    if (!UUID.test(id)) return null;
-    const [course] = await db
-      .select()
-      .from(courses)
-      .where(and(eq(courses.id, id), eq(courses.ownerId, userId)));
-    return course ?? null;
-  }
+  const ownedCourse = (userId: string, id: string) => loadOwnedCourse(db, userId, id);
+  const courseSkills = (courseId: string) => loadCourseSkills(db, courseId);
 
   async function ownedSkill(userId: string, id: string) {
     if (!UUID.test(id)) return null;
@@ -256,30 +263,6 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       .innerJoin(courses, eq(courses.id, skills.courseId))
       .where(and(eq(skills.id, id), eq(courses.ownerId, userId)));
     return row?.skill ?? null;
-  }
-
-  /** A course's skills, with the IDs of the skills each one requires. */
-  async function courseSkills(courseId: string) {
-    const rows = await db
-      .select()
-      .from(skills)
-      .where(eq(skills.courseId, courseId))
-      .orderBy(asc(skills.layer), asc(skills.name));
-    const prereqs = rows.length
-      ? await db
-          .select()
-          .from(skillPrerequisites)
-          .where(inArray(skillPrerequisites.skillId, rows.map((r) => r.id)))
-      : [];
-    return rows.map((s) => ({
-      id: s.id,
-      name: s.name,
-      description: s.description,
-      layer: s.layer,
-      unit: s.unit,
-      source: s.source,
-      requires: prereqs.filter((p) => p.skillId === s.id).map((p) => p.requiresSkillId),
-    }));
   }
 
   app.get("/courses", async (c) => {
@@ -590,39 +573,40 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
         }
       }
 
+      // Builds every new question and its lines first, then saves them in
+      // three queries (questions, steps, skill tags) instead of one per row.
+      const newQuestions: (typeof questions.$inferInsert & { id: string })[] = [];
+      const newSteps: { questionId: string; lines: StepLine[] }[] = [];
       for (const q of result.questions) {
         if (keptLabels.has(normalize(q.label))) continue;
         keptLabels.add(normalize(q.label));
-        const [question] = await tx
-          .insert(questions)
-          .values({
-            ownerId: doc.ownerId,
-            documentId: doc.id,
-            position: position++,
-            label: q.label.trim().slice(0, 40) || String(position),
-            prompt: q.prompt,
-            points: q.points,
-            topic: q.topic?.trim() || null,
-            ...exactAnswer(q.exactAnswer),
-          })
-          .returning();
-        const lines = [
-          ...q.steps.map((s) => ({ outline: s.outline, work: s.work, isDecoy: false, skills: s.skills })),
-          ...q.decoys.map((d) => ({ outline: d, work: "", isDecoy: true, skills: [] as string[] })),
-        ];
-        for (const [i, line] of lines.entries()) {
-          const [step] = await tx
-            .insert(steps)
-            .values({ questionId: question!.id, position: i, isDecoy: line.isDecoy, outline: line.outline, work: line.work })
-            .returning();
+        const id = crypto.randomUUID();
+        const at = position++;
+        newQuestions.push({
+          id,
+          ownerId: doc.ownerId,
+          documentId: doc.id,
+          position: at,
+          label: q.label.trim().slice(0, 40) || String(at + 1),
+          prompt: q.prompt,
+          points: q.points,
+          topic: q.topic?.trim() || null,
+          ...exactAnswer(q.exactAnswer),
+        });
+        const lines: StepLine[] = [];
+        for (const s of q.steps) {
           const ids = new Set<string>();
-          for (const name of line.skills) {
-            const id = await skillId(name);
-            if (id) ids.add(id);
+          for (const name of s.skills) {
+            const skill = await skillId(name);
+            if (skill) ids.add(skill);
           }
-          if (ids.size) await tx.insert(stepSkills).values([...ids].map((id) => ({ stepId: step!.id, skillId: id })));
+          lines.push({ outline: s.outline, work: s.work, isDecoy: false, skillIds: ids });
         }
+        for (const d of q.decoys) lines.push({ outline: d, work: "", isDecoy: true, skillIds: [] });
+        newSteps.push({ questionId: id, lines });
       }
+      if (newQuestions.length) await tx.insert(questions).values(newQuestions);
+      await insertSteps(tx, newSteps);
       return { photos };
     });
   }
@@ -653,17 +637,17 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
           .from(stepSkills)
           .where(inArray(stepSkills.stepId, stepRows.map((s) => s.id)))
       : [];
+    const stepsByQuestion = groupBy(stepRows, (s) => s.questionId);
+    const tagsByStep = groupBy(tags, (t) => t.stepId);
     return rows.map((q) => ({
       ...publicQuestion(q),
-      steps: stepRows
-        .filter((s) => s.questionId === q.id)
-        .map((s) => ({
-          id: s.id,
-          isDecoy: s.isDecoy,
-          outline: s.outline,
-          work: s.work,
-          skillIds: tags.filter((t) => t.stepId === s.id).map((t) => t.skillId),
-        })),
+      steps: (stepsByQuestion.get(q.id) ?? []).map((s) => ({
+        id: s.id,
+        isDecoy: s.isDecoy,
+        outline: s.outline,
+        work: s.work,
+        skillIds: (tagsByStep.get(s.id) ?? []).map((t) => t.skillId),
+      })),
     }));
   }
 
@@ -759,14 +743,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
         })
         .where(eq(questions.id, question.id));
       await tx.delete(steps).where(eq(steps.questionId, question.id));
-      for (const [i, s] of input.data.steps.entries()) {
-        const [step] = await tx
-          .insert(steps)
-          .values({ questionId: question.id, position: i, isDecoy: s.isDecoy, outline: s.outline, work: s.work })
-          .returning();
-        const ids = [...new Set(s.skillIds)];
-        if (ids.length) await tx.insert(stepSkills).values(ids.map((id) => ({ stepId: step!.id, skillId: id })));
-      }
+      await insertSteps(tx, [{ questionId: question.id, lines: input.data.steps }]);
     });
     const [updated] = await db.select().from(questions).where(eq(questions.id, question.id));
     const [full] = await withSteps([updated!]);
