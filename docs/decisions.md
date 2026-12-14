@@ -2,6 +2,10 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: Code finds the questions, the AI gets them in small batches
+**Options:** keep sending the whole exam in one AI call; have code find the questions but still send the whole file; have code find the questions and send a few at a time.
+**Why:** Writing solution steps, skill tags and decoys needs reasoning, so the AI still does that. But finding where each question starts doesn't: exams number their questions, and most PDFs have a text layer. Plain code reads the text, finds the numbered headings (and a separate solutions section, if any), and sends the AI only the pages of up to 4 questions per call. Smaller calls are less likely to time out or hit "overloaded" on Gemini's free tier, a failure only loses one batch, finished batches are saved right away, and the next run picks up the missing questions instead of starting over. Since the code tells the AI exactly which questions to return, it can't skip or invent a question. Scans, photos and unnumbered PDFs still go to the AI whole, as before. The total AI work per exam is about the same; this mainly makes it more reliable on the free tier.
+
 ### 2026-12-14: The term goes on each upload, not the course
 **Options:** term on the course; term on each upload; both.
 **Why:** Past exams come from many offerings of a class, so "Fall 2024" describes an exam, not the course. With the term on each upload, one CS103 course collects every year's exams into a single skill graph, and the bank can list newer exams first (cram mode will lean on that). Each upload gets an optional season (winter, spring, summer, fall) next to its year, editable after upload. The course's free-text term was dropped, along with any values already saved in it.

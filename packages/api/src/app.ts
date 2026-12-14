@@ -3,7 +3,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthProvider } from "./auth";
 import { schema, type Db } from "./db";
-import { EXTRACTABLE_TYPES, ExtractionError, type ExtractedExam, type QuestionExtractor } from "./extract";
+import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam, type QuestionExtractor } from "./extract";
 import { answerKeyError, type AnswerKind } from "./automata";
 import { readJson, UUID, type Env } from "./http";
 import { deletePhotos, photoKeys, practiceRoutes } from "./practice";
@@ -455,28 +455,52 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       .returning();
     if (!claimed) return c.json({ error: "This document is already being split" }, 409);
 
+    // An earlier run that stopped partway is picked up where it left off;
+    // otherwise this run replaces the earlier drafts.
+    const resume = doc.extractionStatus === "failed";
+    const existingExam = await db
+      .select({ label: questions.label })
+      .from(questions)
+      .where(and(eq(questions.documentId, doc.id), eq(questions.origin, "exam")));
+    const skipNumbers = resume
+      ? [...new Set(existingExam.map((q) => labelNumber(q.label)).filter((n): n is number => n != null))]
+      : [];
+
     // The request waits for the AI (up to several minutes). The browser
-    // doesn't need to: it can poll GET /documents/:id for the status.
+    // doesn't need to: it polls GET /documents for the status, and sees
+    // questions appear as each batch is saved.
+    let saved = 0;
     try {
       const existingSkills = await courseSkills(course.id);
       const bytes = await storage.get(doc.fileKey);
-      const result = await extractor.extract({
-        file: { bytes, contentType: doc.contentType },
-        kind: doc.kind,
-        courseName: course.name,
-        existingSkills,
-      });
-      const done = await saveExtraction(doc, course.id, result);
-      if (done) await deletePhotos(storage, done.photos);
+      await extractor.extract(
+        { file: { bytes, contentType: doc.contentType }, kind: doc.kind, courseName: course.name, existingSkills, skipNumbers },
+        async (part) => {
+          const result = await saveExtraction(doc, course.id, part, { replaceDrafts: !resume && saved === 0 });
+          if (!result) throw new DocumentGone();
+          await deletePhotos(storage, result.photos);
+          saved++;
+        },
+      );
+      const [done] = await db
+        .update(documents)
+        .set({ extractionStatus: "done", extractionError: null })
+        .where(eq(documents.id, doc.id))
+        .returning();
       if (!done) return c.json({ error: "This document was deleted while it was being split" }, 404);
-      return c.json({ document: publicDocument(done.document) });
+      return c.json({ document: publicDocument(done) });
     } catch (err) {
-      const message =
+      if (err instanceof DocumentGone) return c.json({ error: "This document was deleted while it was being split" }, 404);
+      let message =
         err instanceof ExtractionError ? err.message : "Something went wrong while splitting this document";
       if (!(err instanceof ExtractionError)) console.error(`Extraction failed: ${describeError(err)}`);
+      // A run that saved some batches is "failed" so the next run finishes the
+      // rest. One that saved nothing leaves earlier finished drafts as they were.
+      const status = saved === 0 && doc.extractionStatus === "done" ? "done" : "failed";
+      if (saved > 0) message += " The questions split so far are saved. Use Split again to finish the rest.";
       const [failed] = await db
         .update(documents)
-        .set({ extractionStatus: "failed", extractionError: message })
+        .set({ extractionStatus: status, extractionError: message })
         .where(eq(documents.id, doc.id))
         .returning();
       if (!failed) return c.json({ error: "This document was deleted while it was being split" }, 404);
@@ -485,10 +509,17 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   });
 
   /**
-   * Saves the AI's questions as drafts. Running it again replaces earlier
-   * drafts but never touches questions the student has already reviewed.
+   * Saves one batch of the AI's questions as drafts. With `replaceDrafts`
+   * (the first batch of a fresh run) it first removes the document's earlier
+   * drafts. It never touches reviewed questions, and skips any question whose
+   * label is already there.
    */
-  async function saveExtraction(doc: Document, courseId: string, result: ExtractedExam) {
+  async function saveExtraction(
+    doc: Document,
+    courseId: string,
+    result: ExtractedExam,
+    { replaceDrafts }: { replaceDrafts: boolean },
+  ) {
     return db.transaction(async (tx) => {
       // The student may have deleted the document while the AI was working.
       // Locking its row means it can't be deleted halfway through saving either.
@@ -499,18 +530,20 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
         .for("update");
       if (!stillThere) return null;
 
-      // AI-written practice problems stay; they aren't from this file's text.
-      const replaced = and(eq(questions.documentId, doc.id), eq(questions.status, "draft"), eq(questions.origin, "exam"));
-      const drafts = await tx.select({ id: questions.id }).from(questions).where(replaced);
-      const photos = await photoKeys(tx, { questionIds: drafts.map((q) => q.id) });
-      await tx.delete(questions).where(replaced);
-      const reviewed = await tx
+      let photos: string[] = [];
+      if (replaceDrafts) {
+        // AI-written practice problems stay; they aren't from this file's text.
+        const replaced = and(eq(questions.documentId, doc.id), eq(questions.status, "draft"), eq(questions.origin, "exam"));
+        const drafts = await tx.select({ id: questions.id }).from(questions).where(replaced);
+        photos = await photoKeys(tx, { questionIds: drafts.map((q) => q.id) });
+        await tx.delete(questions).where(replaced);
+      }
+      const kept = await tx
         .select({ label: questions.label, position: questions.position, origin: questions.origin })
         .from(questions)
         .where(eq(questions.documentId, doc.id));
-      const reviewedLabels = new Set(reviewed.filter((q) => q.origin === "exam").map((q) => normalize(q.label)));
-      let position = reviewed.reduce((max, q) => Math.max(max, q.position), -1) + 1;
-
+      const keptLabels = new Set(kept.filter((q) => q.origin === "exam").map((q) => normalize(q.label)));
+      let position = kept.reduce((max, q) => Math.max(max, q.position), -1) + 1;
       // Skills by lowercase name, creating any the AI proposed.
       const existing = await tx.select().from(skills).where(eq(skills.courseId, courseId));
       const idByName = new Map(existing.map((s) => [normalize(s.name), s.id]));
@@ -546,7 +579,8 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       }
 
       for (const q of result.questions) {
-        if (reviewedLabels.has(normalize(q.label))) continue;
+        if (keptLabels.has(normalize(q.label))) continue;
+        keptLabels.add(normalize(q.label));
         const [question] = await tx
           .insert(questions)
           .values({
@@ -577,12 +611,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
           if (ids.size) await tx.insert(stepSkills).values([...ids].map((id) => ({ stepId: step!.id, skillId: id })));
         }
       }
-      const [done] = await tx
-        .update(documents)
-        .set({ extractionStatus: "done" })
-        .where(eq(documents.id, doc.id))
-        .returning();
-      return done ? { document: done, photos } : null;
+      return { photos };
     });
   }
 
@@ -754,6 +783,9 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 }
 
 type Document = schema.Document;
+
+/** Thrown from a batch save when the student deleted the document mid-split. */
+class DocumentGone extends Error {}
 
 /** What the API sends back for a document: no storage key, no owner ID. */
 function publicDocument(doc: Document) {

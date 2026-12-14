@@ -16,8 +16,10 @@
     "@google/genai": "^3.9.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4",
+    "pdf-lib": "^1.17.1",
     "postgres": "^4.3.0",
     "sst": "*",
+    "unpdf": "^3.1.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

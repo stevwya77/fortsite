@@ -188,6 +188,56 @@ describe("splitting a document into questions", () => {
     expect(second.questions[1].id).not.toBe(first.questions[1].id);
   });
 
+  test("saves each batch as it finishes, and a later run finishes what a failed one left", async () => {
+    const [q1, q2] = exam.questions;
+    const extractor = fakeExtractor();
+    extractor.next = [
+      { questions: [q1!], newSkills: exam.newSkills },
+      new ExtractionError("The AI service is busy. Try again in a few minutes."),
+    ];
+    const ctx = setup(db, { extractor });
+    const { document } = await courseWithExam(ctx);
+
+    const res = await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    expect(res.status).toBe(502);
+    const failed = (await body(res)).document;
+    expect(failed.extractionStatus).toBe("failed");
+    expect(failed.extractionError).toContain("Split again to finish the rest");
+    const first = await body(await ctx.send("token-alex", "GET", `/documents/${document.id}/questions`));
+    expect(first.questions.map((q: any) => q.label)).toEqual(["1"]);
+
+    // The next run skips question 1 and keeps its draft.
+    extractor.next = [{ questions: [q1!, q2!], newSkills: [] }];
+    const again = await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    expect((await body(again)).document).toMatchObject({ extractionStatus: "done", extractionError: null });
+    expect(extractor.calls[1]!.skipNumbers).toEqual([1]);
+    const second = await body(await ctx.send("token-alex", "GET", `/documents/${document.id}/questions`));
+    expect(second.questions.map((q: any) => q.label)).toEqual(["1", "2a"]);
+    expect(second.questions[0].id).toBe(first.questions[0].id);
+
+    // Sam can't see Alex's half-split document or its questions.
+    expect((await ctx.send("token-sam", "GET", `/documents/${document.id}/questions`)).status).toBe(404);
+  });
+
+  test("a failed redo that saved nothing keeps the finished drafts", async () => {
+    const extractor = fakeExtractor();
+    extractor.next = exam;
+    const ctx = setup(db, { extractor });
+    const { document } = await courseWithExam(ctx);
+    await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+
+    extractor.next = new ExtractionError("The AI service is busy. Try again in a few minutes.");
+    const res = await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    expect((await body(res)).document).toMatchObject({ extractionStatus: "done", extractionError: expect.stringContaining("busy") });
+    const { questions } = await body(await ctx.send("token-alex", "GET", `/documents/${document.id}/questions`));
+    expect(questions.map((q: any) => q.label)).toEqual(["1", "2a"]);
+
+    // A redo still starts fresh, not from where it stopped.
+    extractor.next = exam;
+    await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    expect(extractor.calls[2]!.skipNumbers).toEqual([]);
+  });
+
   test("explains what's missing: course, AI, file type", async () => {
     const ctx = setup(db);
     const { document } = await body(await ctx.upload("token-alex", { file: pdf() }));
@@ -225,9 +275,9 @@ describe("splitting a document into questions", () => {
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
     const original = extractor.extract;
-    extractor.extract = async (input) => {
+    extractor.extract = async (input, save) => {
       await gate;
-      return original({ ...input });
+      return original({ ...input }, save);
     };
     const ctx = setup(db, { extractor });
     const { document } = await courseWithExam(ctx);
@@ -383,9 +433,9 @@ describe("deleting a document while it's being split", () => {
     const extractor = fakeExtractor();
     let release!: () => void;
     const gate = new Promise<void>((r) => (release = r));
-    extractor.extract = async () => {
+    extractor.extract = async (_input, save) => {
       await gate;
-      return exam;
+      await save(exam);
     };
     const ctx = setup(db, { extractor });
     const { document } = await courseWithExam(ctx);

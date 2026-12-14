@@ -13,16 +13,25 @@ export const TOKENS: Record<string, string> = {
   "token-sam": "clerk_sam",
 };
 
-export type FakeExtractor = QuestionExtractor & { calls: ExtractInput[]; next: ExtractedExam | Error };
+/**
+ * `next` is what the fake AI returns: one exam, an error, or a list of
+ * batches, each saved in turn until one is an error.
+ */
+export type FakeExtractor = QuestionExtractor & {
+  calls: ExtractInput[];
+  next: ExtractedExam | Error | (ExtractedExam | Error)[];
+};
 
 export function fakeExtractor(): FakeExtractor {
   const fake: FakeExtractor = {
     calls: [],
     next: { questions: [], newSkills: [] },
-    async extract(input) {
+    async extract(input, save) {
       fake.calls.push(input);
-      if (fake.next instanceof Error) throw fake.next;
-      return fake.next;
+      for (const part of Array.isArray(fake.next) ? fake.next : [fake.next]) {
+        if (part instanceof Error) throw part;
+        await save(part);
+      }
     },
   };
   return fake;
