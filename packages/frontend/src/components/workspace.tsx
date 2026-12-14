@@ -95,7 +95,6 @@ export function Workspace() {
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
-                {c.term ? ` (${c.term})` : ''}
               </option>
             ))}
           </select>
@@ -196,7 +195,6 @@ function NewCourse({
         '/courses',
         json('POST', {
           name: String(data.get('name') ?? ''),
-          term: String(data.get('term') ?? '') || null,
           starter: String(data.get('starter') ?? '') || null,
         }),
       )
@@ -215,16 +213,10 @@ function NewCourse({
           Questions and skills are organized by course. Only you can see your courses.
         </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
-        <label className="flex flex-col gap-1 text-sm">
-          Name
-          <input name="name" required maxLength={120} placeholder="Stanford CS103" className={inputClass} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Term
-          <input name="term" maxLength={60} placeholder="Winter 2027" className={inputClass} />
-        </label>
-      </div>
+      <label className="flex flex-col gap-1 text-sm">
+        Name
+        <input name="name" required maxLength={120} placeholder="Stanford CS103" className={inputClass} />
+      </label>
       <label className="flex flex-col gap-1 text-sm">
         Starting skills
         <select name="starter" defaultValue={starters[0]?.id ?? ''} className={inputClass}>

@@ -2,6 +2,10 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: The term goes on each upload, not the course
+**Options:** term on the course; term on each upload; both.
+**Why:** Past exams come from many offerings of a class, so "Fall 2024" describes an exam, not the course. With the term on each upload, one CS103 course collects every year's exams into a single skill graph, and the bank can list newer exams first (cram mode will lean on that). Each upload gets an optional season (winter, spring, summer, fall) next to its year, editable after upload. The course's free-text term was dropped, along with any values already saved in it.
+
 ### 2026-12-14: "Delete my data" lives on a Settings page
 **Why:** It sat at the bottom of every page, where it was easy to hit by accident and hard to find on purpose. People look for account deletion under settings, so there's now a Settings button in the header, and deleting takes two deliberate steps: open the panel, then type DELETE before the final button turns on. The browser's pop-up prompt was replaced with an in-page form, which is clearer and works the same on phones.
 

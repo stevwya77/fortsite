@@ -11,7 +11,7 @@ This page describes how the app is built today. It is a design commitment, not a
 | Name and email | Clerk (the sign-in service) only, never copied into the app's database | The student |
 | Clerk user ID | App database (`users` table) | The app, to know who is asking |
 | Uploaded exams, syllabi, rubrics | Private S3 bucket | The uploader only |
-| Upload details (title, kind, year, size) | App database (`documents` table) | The uploader only |
+| Upload details (title, kind, term, size) | App database (`documents` table) | The uploader only |
 | Courses, skills, questions and solution steps | App database | The student who created them |
 | Photos of handwritten work | Private S3 bucket | The student only |
 | Typed notes and work, feedback, hints, confidence ratings | App database (`attempts`, `stage_responses`) | The student only |

@@ -5,6 +5,8 @@ const baseUrl = (import.meta.env.VITE_API_URL ?? '/api').replace(/\/+$/, '')
 
 export type DocumentKind = 'exam' | 'practice_exam' | 'syllabus' | 'rubric' | 'other'
 
+export type Season = 'winter' | 'spring' | 'summer' | 'fall'
+
 export type ExtractionStatus = 'idle' | 'running' | 'done' | 'failed'
 
 export type StudyDocument = {
@@ -14,13 +16,15 @@ export type StudyDocument = {
   extractionError: string | null
   kind: DocumentKind
   title: string
+  /** With year, the offering the exam came from, such as Fall 2024. */
+  season: Season | null
   year: number | null
   contentType: string
   sizeBytes: number
   createdAt: string
 }
 
-export type Course = { id: string; name: string; term: string | null; createdAt: string }
+export type Course = { id: string; name: string; createdAt: string }
 export type Starter = { id: string; label: string; skillCount: number }
 
 export type Skill = {
