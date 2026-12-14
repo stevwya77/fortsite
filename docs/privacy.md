@@ -11,7 +11,7 @@ This page describes how the app is built today. It is a design commitment, not a
 | Name and email | Clerk (the sign-in service) only, never copied into the app's database | The student |
 | Clerk user ID | App database (`users` table) | The app, to know who is asking |
 | Uploaded exams, syllabi, rubrics | Private S3 bucket | The uploader only |
-| Upload details (title, kind, year, size) | App database (`documents` table) | The uploader only |
+| Upload details (title, kind, term, size) | App database (`documents` table) | The uploader only |
 | Courses, skills, questions and solution steps | App database | The student who created them |
 | Photos of handwritten work | Private S3 bucket | The student only |
 | Typed notes and work, feedback, hints, confidence ratings | App database (`attempts`, `stage_responses`) | The student only |
@@ -25,7 +25,7 @@ Planned data (mastery, review history) will follow the same rule: private to the
 - **Files stay private.** The S3 bucket is not public. To open a file, the API issues a link that only works for 5 minutes, and only to the file's owner.
 - **File names stay out of storage.** Files are stored by random ID, so a file named after a student doesn't put their name into storage paths.
 - **No passwords.** Sign-in is handled entirely by Clerk.
-- **Delete everything.** "Delete my data" removes the student's files, database rows and Clerk account in one step.
+- **Delete everything.** "Delete my data" on the Settings page removes the student's files, database rows and Clerk account in one step, after they type DELETE to confirm.
 - **Logs never contain tokens or keys.** When a sign-in is rejected, only the reason is logged.
 - **Only what's needed goes to the AI.** Splitting an exam sends the AI the file itself, the course name and the course's skill names. Checking work or giving a hint sends the question, its stored solution, the student's typed notes and work, and the photo of work if there is one. No user ID, name or email is sent with either. The file goes as-is, so anything printed on it (such as a name on a graded exam) is part of what the AI reads; it's told never to copy names, IDs or signatures into its output.
 - **For now the AI is Google's free Gemini tier, which is not private.** Google's [pricing page](https://ai.google.dev/gemini-api/docs/pricing) says free-tier content is used to improve its products, and its terms allow human review. That's acceptable while the only user is the developer testing with blank course exams. Don't split graded work or anything with a name on it while Gemini's free tier is in use, and keep names off photos of your work. **Before anyone else uses the app**, it must switch to a paid AI: Claude (Anthropic's [commercial terms](https://www.anthropic.com/legal/commercial-terms) currently say API inputs and outputs aren't used for training) or Gemini's paid tier. Setting `AnthropicApiKey` switches to Claude.

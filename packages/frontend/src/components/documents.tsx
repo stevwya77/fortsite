@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/form'
-import { json, useApi, type Course, type DocumentKind, type StudyDocument } from '@/lib/api'
+import { json, useApi, type Course, type DocumentKind, type Season, type StudyDocument } from '@/lib/api'
 
 const KINDS: { value: DocumentKind; label: string }[] = [
   { value: 'exam', label: 'Past exam' },
@@ -11,6 +11,16 @@ const KINDS: { value: DocumentKind; label: string }[] = [
   { value: 'other', label: 'Other' },
 ]
 const kindLabel = (kind: DocumentKind) => KINDS.find((k) => k.value === kind)?.label ?? kind
+
+const SEASONS: { value: Season; label: string }[] = [
+  { value: 'winter', label: 'Winter' },
+  { value: 'spring', label: 'Spring' },
+  { value: 'summer', label: 'Summer' },
+  { value: 'fall', label: 'Fall' },
+]
+/** "Fall 2024", "Fall", "2024" or "", from whatever parts are set. */
+const termLabel = (doc: Pick<StudyDocument, 'season' | 'year'>) =>
+  [SEASONS.find((s) => s.value === doc.season)?.label, doc.year].filter(Boolean).join(' ')
 
 /** Types the AI can read. HEIC photos need converting to JPEG first. */
 const SPLITTABLE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp'])
@@ -126,9 +136,9 @@ export function Documents({
                 <div className="min-w-0">
                   <p className="truncate font-medium">{doc.title}</p>
                   <p className="text-xs text-muted-foreground">
-                    {kindLabel(doc.kind)}
-                    {doc.year ? ` · ${doc.year}` : ''} · {(doc.sizeBytes / 1024).toFixed(0)} KB
+                    {kindLabel(doc.kind)} · {(doc.sizeBytes / 1024).toFixed(0)} KB
                   </p>
+                  <TermEditor doc={doc} onSaved={load} onError={setError} />
                   <SplitStatus doc={doc} />
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-2">
@@ -189,6 +199,92 @@ export function Documents({
   )
 }
 
+function SeasonSelect(props: { name?: string; defaultValue: string; ariaLabel?: string }) {
+  return (
+    <select name={props.name} defaultValue={props.defaultValue} aria-label={props.ariaLabel} className={inputClass}>
+      <option value="">No term</option>
+      {SEASONS.map((s) => (
+        <option key={s.value} value={s.value}>
+          {s.label}
+        </option>
+      ))}
+    </select>
+  )
+}
+
+/** Shows when an upload is from ("Fall 2024") and lets the student set or fix it in place. */
+function TermEditor({
+  doc,
+  onSaved,
+  onError,
+}: {
+  doc: StudyDocument
+  onSaved: () => Promise<void>
+  onError: (message: string | null) => void
+}) {
+  const api = useApi()
+  const [editing, setEditing] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const label = termLabel(doc)
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const data = new FormData(event.currentTarget)
+    const yearText = String(data.get('year') ?? '').trim()
+    setBusy(true)
+    onError(null)
+    try {
+      await api(
+        `/documents/${doc.id}`,
+        json('PATCH', {
+          season: String(data.get('season') ?? '') || null,
+          year: yearText ? Number(yearText) : null,
+        }),
+      )
+      await onSaved()
+      setEditing(false)
+    } catch (err) {
+      onError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!editing) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {label || 'No term'}{' '}
+        <button type="button" onClick={() => setEditing(true)} className="underline hover:text-foreground">
+          {label ? 'Edit' : 'Add term'}
+        </button>
+      </p>
+    )
+  }
+
+  return (
+    <form onSubmit={save} className="mt-1 flex flex-wrap items-center gap-2">
+      <div className="w-28">
+        <SeasonSelect name="season" defaultValue={doc.season ?? ''} ariaLabel="Term" />
+      </div>
+      <input
+        name="year"
+        inputMode="numeric"
+        pattern="\d{4}"
+        placeholder="2025"
+        defaultValue={doc.year ?? ''}
+        aria-label="Year"
+        className={`${inputClass} w-20`}
+      />
+      <Button type="submit" size="sm" disabled={busy}>
+        Save
+      </Button>
+      <Button type="button" size="sm" variant="ghost" onClick={() => setEditing(false)} disabled={busy}>
+        Cancel
+      </Button>
+    </form>
+  )
+}
+
 function SplitStatus({ doc }: { doc: StudyDocument }) {
   if (doc.extractionStatus === 'running') {
     return <p className="mt-1 text-xs font-medium">Splitting into questions… this can take a few minutes.</p>
@@ -237,7 +333,7 @@ function UploadForm({ courseId, onUploaded }: { courseId: string; onUploaded: ()
           className="cursor-pointer rounded-lg border border-dashed border-input p-2 text-sm text-muted-foreground file:mr-3 file:cursor-pointer file:rounded-md file:border file:border-border file:bg-secondary file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-foreground hover:bg-muted/50 hover:file:bg-muted"
         />
       </label>
-      <div className="grid gap-3 sm:grid-cols-[1fr_10rem_6rem]">
+      <div className="grid gap-3 sm:grid-cols-[1fr_9rem_7rem_6rem]">
         <label className="flex flex-col gap-1 text-sm">
           Title
           <input name="title" placeholder="CS103 Midterm" maxLength={200} className={inputClass} />
@@ -251,6 +347,10 @@ function UploadForm({ courseId, onUploaded }: { courseId: string; onUploaded: ()
               </option>
             ))}
           </select>
+        </label>
+        <label className="flex flex-col gap-1 text-sm">
+          Term
+          <SeasonSelect name="season" defaultValue="" />
         </label>
         <label className="flex flex-col gap-1 text-sm">
           Year

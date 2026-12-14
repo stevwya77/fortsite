@@ -126,9 +126,12 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
     }
     const yearText = String(body["year"] ?? "").trim();
     const year = yearText ? Number(yearText) : null;
-    if (year !== null && (!Number.isInteger(year) || year < 1900 || year > 2100)) {
+    if (year !== null && !validYear(year)) {
       return c.json({ error: "Year must be a four-digit year" }, 400);
     }
+    const seasonText = String(body["season"] ?? "").trim();
+    if (seasonText && !isSeason(seasonText)) return c.json({ error: "Unknown term season" }, 400);
+    const season = seasonText ? (seasonText as Season) : null;
     const title = String(body["title"] ?? "").trim().slice(0, 200) || "Untitled";
 
     const user = await currentUser(c.get("authUserId"));
@@ -148,6 +151,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
           courseId: course?.id ?? null,
           kind: kind as Document["kind"],
           title,
+          season,
           year,
           fileKey,
           contentType: file.type,
@@ -198,6 +202,8 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
     if (!input.ok) return input.response;
     const changes: Partial<Document> = {};
     if (input.data.title !== undefined) changes.title = input.data.title.trim().slice(0, 200) || "Untitled";
+    if (input.data.season !== undefined) changes.season = input.data.season;
+    if (input.data.year !== undefined) changes.year = input.data.year;
     if (input.data.courseId !== undefined) {
       if (input.data.courseId === null) changes.courseId = null;
       else {
@@ -294,7 +300,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
     const course = await db.transaction(async (tx) => {
       const [course] = await tx
         .insert(courses)
-        .values({ ownerId: user.id, name: input.data.name.trim(), term: input.data.term?.trim() || null })
+        .values({ ownerId: user.id, name: input.data.name.trim() })
         .returning();
       if (starter) {
         const created = await tx
@@ -651,7 +657,12 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       .from(questions)
       .innerJoin(documents, eq(documents.id, questions.documentId))
       .where(and(...conditions))
-      .orderBy(desc(documents.year), asc(documents.createdAt), asc(questions.position));
+      .orderBy(
+        sql`${documents.year} desc nulls last`,
+        sql`${documents.season} desc nulls last`,
+        asc(documents.createdAt),
+        asc(questions.position),
+      );
     return c.json({ questions: await withSteps(rows.map((r) => r.question)) });
   });
 
@@ -753,6 +764,7 @@ function publicDocument(doc: Document) {
     extractionError: doc.extractionError,
     kind: doc.kind,
     title: doc.title,
+    season: doc.season,
     year: doc.year,
     contentType: doc.contentType,
     sizeBytes: doc.sizeBytes,
@@ -761,7 +773,7 @@ function publicDocument(doc: Document) {
 }
 
 function publicCourse(course: schema.Course) {
-  return { id: course.id, name: course.name, term: course.term, createdAt: course.createdAt };
+  return { id: course.id, name: course.name, createdAt: course.createdAt };
 }
 
 function publicSkill(skill: schema.Skill) {
@@ -830,7 +842,6 @@ const name = z.string().trim().min(1).max(120);
 
 const CourseInput = z.object({
   name,
-  term: z.string().max(60).nullish(),
   starter: z.string().max(40).nullish(),
 });
 
@@ -841,8 +852,14 @@ const SkillInput = z.object({
   requires: z.array(z.string()).max(50).optional(),
 });
 
+type Season = (typeof schema.termSeason.enumValues)[number];
+const isSeason = (value: string): value is Season => (schema.termSeason.enumValues as readonly string[]).includes(value);
+const validYear = (year: number) => Number.isInteger(year) && year >= 1900 && year <= 2100;
+
 const DocumentPatch = z.object({
   title: z.string().max(200).optional(),
+  season: z.enum(schema.termSeason.enumValues).nullable().optional(),
+  year: z.number().int().min(1900).max(2100).nullable().optional(),
   courseId: z.string().nullable().optional(),
 });
 

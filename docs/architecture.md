@@ -53,14 +53,14 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `GET /me` | The signed-in student (created on first visit) |
 | `DELETE /me` | Deletes the student's files, database rows and Clerk account |
 | `GET /documents` | Lists the student's uploads |
-| `POST /documents` | Uploads a PDF or image, up to 4 MB (`file`, `title`, `kind`, `year`) |
+| `POST /documents` | Uploads a PDF or image, up to 4 MB (`file`, `title`, `kind`, `season`, `year`) |
 | `GET /documents/:id` | One upload, with a file link that expires in 5 minutes |
-| `PATCH /documents/:id` | Renames an upload or moves it to another course (`title`, `courseId`) |
+| `PATCH /documents/:id` | Renames an upload, sets its term, or moves it to another course (`title`, `season`, `year`, `courseId`) |
 | `DELETE /documents/:id` | Deletes one upload and its file |
 | `POST /documents/:id/extract` | Has the AI split the upload into draft questions (see below) |
 | `GET /documents/:id/questions` | The questions found in one upload, with steps and skill tags |
 | `GET /courses` | Lists the student's courses, and the starter skill graphs on offer |
-| `POST /courses` | Creates a course (`name`, `term`, optional `starter: "cs103"`) |
+| `POST /courses` | Creates a course (`name`, optional `starter: "cs103"`) |
 | `GET /courses/:id` | One course with its skills and their prerequisites |
 | `DELETE /courses/:id` | Deletes a course and its skills; its uploads and questions stay |
 | `POST /courses/:id/skills` | Adds a skill (`name`, `description`, `layer` 1 to 6, `requires`) |
@@ -118,8 +118,8 @@ A student practices a reviewed question from the bank. Each try is an **attempt*
 | Table | Holds |
 | --- | --- |
 | `users` | One row per student: an internal ID and Clerk's user ID. No name or email. |
-| `courses` | A student's course, such as CS103: name and term |
-| `documents` | Each upload: owner, course, kind (exam, practice exam, syllabus, rubric, other), title, year, file location, type, size, and AI split status |
+| `courses` | A student's course, such as CS103: just a name, since one course collects exams from many terms |
+| `documents` | Each upload: owner, course, kind (exam, practice exam, syllabus, rubric, other), title, term (season and year, such as Fall 2024), file location, type, size, and AI split status |
 | `skills` | One small skill in a course: name, description, pyramid layer (1 is the foundation) and who added it (starter graph, AI or student) |
 | `skill_prerequisites` | "Skill A builds on skill B" pairs |
 | `questions` | One question from an upload, or a practice problem the AI wrote: number, text (Markdown with LaTeX), points, topic, draft or reviewed, and an exact answer key for DFA, NFA and regex answers |

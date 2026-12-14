@@ -57,7 +57,7 @@ async function courseWithExam(ctx: ReturnType<typeof setup>, token = "token-alex
 describe("courses and skills", () => {
   test("a new course can start from the CS103 starter graph", async () => {
     const { send } = setup(db);
-    const res = await send("token-alex", "POST", "/courses", { name: "CS103", term: "Winter 2027", starter: "cs103" });
+    const res = await send("token-alex", "POST", "/courses", { name: "CS103", starter: "cs103" });
     expect(res.status).toBe(201);
     const { course } = await body(res);
     const detail = await body(await send("token-alex", "GET", `/courses/${course.id}`));
@@ -238,6 +238,18 @@ describe("splitting a document into questions", () => {
     expect((await first).status).toBe(200);
   });
 
+  test("set or clear an upload's term", async () => {
+    const ctx = setup(db);
+    const { document } = await courseWithExam(ctx);
+    const set = await ctx.send("token-alex", "PATCH", `/documents/${document.id}`, { season: "winter", year: 2024 });
+    expect(set.status).toBe(200);
+    expect((await body(set)).document).toMatchObject({ season: "winter", year: 2024 });
+    const cleared = await ctx.send("token-alex", "PATCH", `/documents/${document.id}`, { season: null, year: null });
+    expect((await body(cleared)).document).toMatchObject({ season: null, year: null });
+    expect((await ctx.send("token-alex", "PATCH", `/documents/${document.id}`, { season: "monsoon" })).status).toBe(400);
+    expect((await ctx.send("token-alex", "PATCH", `/documents/${document.id}`, { year: 24 })).status).toBe(400);
+  });
+
   test("another student can't split, read or move my document", async () => {
     const extractor = fakeExtractor();
     extractor.next = exam;
@@ -248,6 +260,7 @@ describe("splitting a document into questions", () => {
     expect((await ctx.send("token-sam", "POST", `/documents/${document.id}/extract`)).status).toBe(404);
     expect((await ctx.send("token-sam", "GET", `/documents/${document.id}/questions`)).status).toBe(404);
     expect((await ctx.send("token-sam", "PATCH", `/documents/${document.id}`, { title: "x" })).status).toBe(404);
+    expect((await ctx.send("token-sam", "PATCH", `/documents/${document.id}`, { season: "fall" })).status).toBe(404);
     expect(extractor.calls).toHaveLength(0);
 
     // And I can't move my document into Sam's course.

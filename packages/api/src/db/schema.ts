@@ -35,13 +35,17 @@ export const courses = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
-    term: text("term"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("courses_owner_idx").on(t.ownerId)],
 );
 
 export const extractionStatus = pgEnum("extraction_status", ["idle", "running", "done", "failed"]);
+
+// The part of the school year an exam was given in. With the year it names the
+// offering, such as Fall 2024. Lives on each upload, not the course, because one
+// course collects exams from many past offerings.
+export const termSeason = pgEnum("term_season", ["winter", "spring", "summer", "fall"]);
 
 export const documentKind = pgEnum("document_kind", [
   "exam",
@@ -62,6 +66,7 @@ export const documents = pgTable(
       .references(() => users.id, { onDelete: "cascade" }),
     kind: documentKind("kind").notNull().default("exam"),
     title: text("title").notNull(),
+    season: termSeason("season"),
     year: integer("year"),
     // Optional: the course this upload belongs to. Kept if the course is deleted.
     courseId: uuid("course_id").references(() => courses.id, { onDelete: "set null" }),

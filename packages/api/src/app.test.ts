@@ -79,11 +79,12 @@ describe("uploading documents", () => {
       file: pdf("Alex Rivera midterm.pdf"),
       title: "CS103 Midterm",
       kind: "exam",
+      season: "fall",
       year: "2025",
     });
     expect(res.status).toBe(201);
     const { document } = await body(res);
-    expect(document).toMatchObject({ title: "CS103 Midterm", kind: "exam", year: 2025 });
+    expect(document).toMatchObject({ title: "CS103 Midterm", kind: "exam", season: "fall", year: 2025 });
     expect(document.fileKey).toBeUndefined();
     const [key] = [...files.keys()];
     expect(key).toMatch(/^users\/[0-9a-f-]+\/documents\/[0-9a-f-]+$/);
@@ -97,13 +98,14 @@ describe("uploading documents", () => {
     expect(document.kind).toBe("exam");
   });
 
-  test("rejects a missing file, wrong type, unknown kind, bad year and oversize file", async () => {
+  test("rejects a missing file, wrong type, unknown kind, bad year, bad season and oversize file", async () => {
     const { upload, files } = setup(db);
     expect((await upload("token-alex", { title: "x" })).status).toBe(400);
     const exe = new File(["x"], "a.exe", { type: "application/octet-stream" });
     expect((await upload("token-alex", { file: exe })).status).toBe(415);
     expect((await upload("token-alex", { file: pdf(), kind: "diary" })).status).toBe(400);
     expect((await upload("token-alex", { file: pdf(), year: "twenty" })).status).toBe(400);
+    expect((await upload("token-alex", { file: pdf(), season: "monsoon" })).status).toBe(400);
     const big = new File([new Uint8Array(MAX_UPLOAD_BYTES + 1)], "big.pdf", { type: "application/pdf" });
     expect((await upload("token-alex", { file: big })).status).toBe(413);
     expect(files.size).toBe(0);

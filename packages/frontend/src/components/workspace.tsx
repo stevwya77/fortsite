@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
-import { DeleteAccount } from '@/components/delete-account'
 import { Documents } from '@/components/documents'
 import { Practice } from '@/components/practice'
 import { inputClass } from '@/components/form'
@@ -70,7 +69,6 @@ export function Workspace() {
     return (
       <main className="flex flex-col gap-8">
         <NewCourse starters={starters} onCreated={(c) => (setCourseId(c.id), loadCourses())} first />
-        <DeleteAccount />
       </main>
     )
   }
@@ -97,7 +95,6 @@ export function Workspace() {
             {courses.map((c) => (
               <option key={c.id} value={c.id}>
                 {c.name}
-                {c.term ? ` (${c.term})` : ''}
               </option>
             ))}
           </select>
@@ -153,8 +150,6 @@ export function Workspace() {
         />
       )}
       {view.name === 'skills' && <Skills course={course} skills={skills} onChanged={loadSkills} />}
-
-      <DeleteAccount />
     </main>
   )
 }
@@ -200,7 +195,6 @@ function NewCourse({
         '/courses',
         json('POST', {
           name: String(data.get('name') ?? ''),
-          term: String(data.get('term') ?? '') || null,
           starter: String(data.get('starter') ?? '') || null,
         }),
       )
@@ -219,16 +213,10 @@ function NewCourse({
           Questions and skills are organized by course. Only you can see your courses.
         </p>
       )}
-      <div className="grid gap-3 sm:grid-cols-[1fr_10rem]">
-        <label className="flex flex-col gap-1 text-sm">
-          Name
-          <input name="name" required maxLength={120} placeholder="Stanford CS103" className={inputClass} />
-        </label>
-        <label className="flex flex-col gap-1 text-sm">
-          Term
-          <input name="term" maxLength={60} placeholder="Winter 2027" className={inputClass} />
-        </label>
-      </div>
+      <label className="flex flex-col gap-1 text-sm">
+        Name
+        <input name="name" required maxLength={120} placeholder="Stanford CS103" className={inputClass} />
+      </label>
       <label className="flex flex-col gap-1 text-sm">
         Starting skills
         <select name="starter" defaultValue={starters[0]?.id ?? ''} className={inputClass}>

@@ -1,14 +1,29 @@
 import { Show, SignInButton, UserButton } from '@clerk/react'
+import { Settings as SettingsIcon } from 'lucide-react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { Settings } from '@/components/settings'
 import { Workspace } from '@/components/workspace'
 
 function App() {
+  const [page, setPage] = useState<'study' | 'settings'>('study')
+
   return (
     <div className="mx-auto flex min-h-svh max-w-3xl flex-col gap-8 p-6">
       <header className="flex items-center justify-between">
         <h1 className="font-heading text-2xl font-semibold">Fortsite</h1>
         <Show when="signed-in">
-          <UserButton />
+          <div className="flex items-center gap-2">
+            <Button
+              variant={page === 'settings' ? 'secondary' : 'ghost'}
+              onClick={() => setPage(page === 'settings' ? 'study' : 'settings')}
+              aria-pressed={page === 'settings'}
+            >
+              <SettingsIcon />
+              Settings
+            </Button>
+            <UserButton />
+          </div>
         </Show>
       </header>
 
@@ -27,7 +42,11 @@ function App() {
       </Show>
 
       <Show when="signed-in">
-        <Workspace />
+        {/* Kept mounted while on Settings so the open course, tab and practice survive the trip. */}
+        <div className={page === 'settings' ? 'hidden' : 'contents'}>
+          <Workspace />
+        </div>
+        {page === 'settings' && <Settings onBack={() => setPage('study')} />}
       </Show>
     </div>
   )
