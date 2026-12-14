@@ -2,6 +2,26 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: A due review is a full question covering the most due skills
+**Options:** a full reviewed question that uses the due skills; a short one-skill problem the AI writes per due skill; offer both each time.
+**Why:** Steph chose the full question. The concept doc says mastered skills should come back inside full questions in new contexts, so the student practices spotting when to use a skill, not just doing it. One CS103 question uses several skills, so the app picks the question that covers the most due skills, and every skill in it gets its review. It costs no AI calls. Questions practiced in the last day are skipped, so a review isn't the question just done.
+
+### 2026-12-14: Mastery is knowledge tracing on the first checked try at each step
+**Options:** recent accuracy (about 80% over the last few tries); Bayesian knowledge tracing; something fitted to data.
+**Why:** The concept doc suggests starting simple, but knowledge tracing is barely more code, is the standard in tutoring systems, and handles the two cases that matter: one slip doesn't erase a mastered skill, and a lucky step doesn't make one. Only the first checked result per step in an attempt counts (retrying after feedback is learning, not evidence of what was known), and asking for a hint or a smaller problem first counts as a miss, as in the classic tutors. Half-right counts as half. The numbers are textbook starting values (start 10%, learn 10%, slip 10%, guess 25%, mastered at 95%); with real data they can be fitted per skill.
+
+### 2026-12-14: Mastery and review dates are computed, not stored
+**Why:** They're replayed from the evidence and finished attempts each time they're needed. That's fast for one student's history, means deleting an attempt or changing a number above updates everything consistently, and leaves nothing to drift out of sync. If it gets slow with many students, the result can be cached in a table without changing the rules.
+
+### 2026-12-14: FSRS schedules reviews per skill, starting at mastery
+**Why:** The build plan named ts-fsrs (open source, MIT, TypeScript). Reviews are per skill, not per question, since one skill appears in many questions. A skill gets a schedule the first time it's mastered (Learn moves to Secure); before that it's drilled, not reviewed. Each finished attempt that uses the skill is a review, graded from how it went, and confidence counts: an unsure right answer is Hard so it comes back sooner, as the concept doc asks. Same-day learning steps are off and dates aren't randomized, because a review is a whole question, not a flashcard. A skill moves from Secure to Maintain when its memory is expected to last 21 days, the usual "mature" line.
+
+### 2026-12-14: Next up follows the session builder, and traces weak skills down
+**Why:** The concept doc's order: unfinished work, then due reviews, then weak skills, then new questions. A weak skill points to its prerequisites only when one is also being learned and is weaker, or, for a struggling skill, when one was never practiced (a quick check), so the student drills the real gap rather than a skill that's nearly there. Each item says why it was picked. The list is suggestions, not a forced queue, so the student keeps the choice the engagement research favors.
+
+### 2026-12-14: The pyramid is the Study tab
+**Why:** The concept doc makes the pyramid the main progress screen, and the milestone's goal is that the app chooses what to practice next. So the course opens on a Study tab with Next up above the pyramid. Blocks show mastery as a percentage and phase as color, with cracks for skills being learned, a clock for due reviews, and a warning for a step that was wrong while the student felt sure (the concept doc's "confident wrong answer marks a misconception"). No points, streaks or badges.
+
 ### 2026-12-14: Decoys fade in, and review hides the answer
 **Options:** always mix decoys into the outline bank; leave them out the first time through a question; drop them. Separately: show the solution and decoys on the review screen, or hide them behind a button.
 **Why:** Distractors in Parsons-style ordering problems make novices slower without always helping them learn more (Harms et al., ICER 2016), but decoys that match real mistakes help students tell a right move from a tempting wrong one. So the first time through a question has only the real steps, and decoys join once the student has seen the right order. Whoever uploads an exam also reviews and practices it, so the review screen keeps the solution, answer key and decoys hidden until **Show answer** is pressed.

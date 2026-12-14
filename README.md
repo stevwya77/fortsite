@@ -6,7 +6,7 @@ The first course is Stanford CS103.
 
 ## Status
 
-**Milestones 1 to 3 of 6 are done.** Students sign in, upload exams that only they can see, and have the AI split each exam into questions, solution steps and the skills each step uses. They review and correct what the AI found, and browse the question bank by skill. Then they practice any question in five stages (unpack, outline, set up, solve, check) with step-by-step feedback and hints that never give the answer, and can branch into a smaller problem when a step is too hard. Next up is mastery and spaced review. See the [roadmap](docs/architecture.md#roadmap).
+**Milestones 1 to 4 of 6 are done.** Students sign in, upload exams that only they can see, and have the AI split each exam into questions, solution steps and the skills each step uses. They review and correct what the AI found, and browse the question bank by skill. Then they practice any question in five stages (unpack, outline, set up, solve, check) with step-by-step feedback and hints that never give the answer, and can branch into a smaller problem when a step is too hard. The app tracks mastery of each skill from the steps they work, schedules spaced reviews per skill, picks what to practice next, and shows progress as a pyramid of skills with the weak ones cracked. Next up are cram and study-along modes. See the [roadmap](docs/architecture.md#roadmap).
 
 ## Run it locally
 

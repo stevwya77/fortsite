@@ -16,7 +16,8 @@ import { Button } from '@/components/ui/button'
 import { textareaClass } from '@/components/form'
 import { InlineText, RichText } from '@/components/rich-text'
 import { ANSWER_FORMATS } from '@/lib/answers'
-import { json, useApi, type AttemptView, type Stage, type StageResponse, type Verdict } from '@/lib/api'
+import { whenDue } from '@/lib/utils'
+import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type Verdict } from '@/lib/api'
 
 const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
   { id: 'unpack', label: 'Unpack', blurb: 'In your own words: what is the question asking for, and what does it give you?' },
@@ -36,8 +37,10 @@ export function Practice({
   attemptId,
   onOpen,
   onExit,
+  backLabel = 'Back to the bank',
 }: {
   attemptId: string
+  backLabel?: string
   /** Opens another attempt: a smaller problem, or back to the parent. */
   onOpen: (attemptId: string) => void
   onExit: () => void
@@ -88,6 +91,10 @@ export function Practice({
               Smaller problem{attempt.focusSkill && <> for <strong className="text-foreground">{attempt.focusSkill}</strong></>}
               {attempt.depth > 1 && ' (two levels deep)'}
             </>
+          ) : attempt.focusSkill ? (
+            <>
+              Drilling <strong className="text-foreground">{attempt.focusSkill}</strong>
+            </>
           ) : (
             'Practice'
           )}
@@ -99,7 +106,7 @@ export function Practice({
             </Button>
           )}
           <Button variant="ghost" size="sm" onClick={onExit}>
-            Back to the bank
+            {backLabel}
           </Button>
         </div>
       </div>
@@ -152,7 +159,7 @@ export function Practice({
       <div className="grid gap-5 md:grid-cols-[1fr_13rem]">
         <div className="flex min-w-0 flex-col gap-4">
           {finished ? (
-            <Summary view={view} onOpen={onOpen} onExit={onExit} />
+            <Summary view={view} onOpen={onOpen} onExit={onExit} backLabel={backLabel} />
           ) : (
             <>
               <p className="text-sm text-muted-foreground">
@@ -833,7 +840,17 @@ function NextButton({ onClick, children }: { onClick: () => void; children: Reac
 }
 
 /** The end of a question: what went well, what to look at again, and where to go next. */
-function Summary({ view, onOpen, onExit }: { view: AttemptView; onOpen: (id: string) => void; onExit: () => void }) {
+function Summary({
+  view,
+  onOpen,
+  onExit,
+  backLabel,
+}: {
+  view: AttemptView
+  onOpen: (id: string) => void
+  onExit: () => void
+  backLabel: string
+}) {
   const api = useApi()
   const { attempt, responses, outline } = view
   const hints = responses.filter((r) => r.kind === 'hint').length
@@ -872,16 +889,43 @@ function Summary({ view, onOpen, onExit }: { view: AttemptView; onOpen: (id: str
           Hints used: {hints}. You felt {CONFIDENCE[(attempt.confidence ?? 1) - 1]!.toLowerCase()}.
         </li>
       </ul>
+      {view.skillResults && view.skillResults.length > 0 && <SkillResults results={view.skillResults} />}
       <div className="flex flex-wrap gap-2">
         {attempt.parentAttemptId ? (
           <Button onClick={() => onOpen(attempt.parentAttemptId!)}>Back to the original question</Button>
         ) : (
-          <Button onClick={onExit}>Back to the bank</Button>
+          <Button onClick={onExit}>{backLabel}</Button>
         )}
         <Button variant="outline" onClick={again}>
           Practice this question again
         </Button>
       </div>
+    </div>
+  )
+}
+
+/**
+ * How each skill moved with this question, specifically: which ones are
+ * now mastered, and when each comes back for review.
+ */
+function SkillResults({ results }: { results: SkillResult[] }) {
+  const pct = (n: number) => `${Math.round(n * 100)}%`
+  return (
+    <div className="flex flex-col gap-1 border-t pt-3 text-sm">
+      <p className="font-medium">Skills</p>
+      <ul className="flex flex-col gap-1">
+        {results.map((r) => (
+          <li key={r.skillId}>
+            {r.name}: {r.before === null ? `first practice, now ${pct(r.after)}` : `${pct(r.before)} → ${pct(r.after)}`}
+            {r.mastered ? (
+              <strong className="text-emerald-700 dark:text-emerald-300"> · mastered</strong>
+            ) : r.phase === 'learn' ? (
+              ' · still learning'
+            ) : null}
+            {r.due && r.phase !== 'learn' && <span className="text-muted-foreground"> · next review {whenDue(r.due)}</span>}
+          </li>
+        ))}
+      </ul>
     </div>
   )
 }

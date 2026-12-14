@@ -120,6 +120,59 @@ export type AttemptView = {
   responses: StageResponse[]
   children: { id: string; label: string; stage: Stage; parentStep: number | null; finishedAt: string | null }[]
   tutorAvailable: boolean
+  /** Once finished: how mastery of each skill used moved, and when it's next reviewed. */
+  skillResults: SkillResult[] | null
+  /** Only when starting a drill: the AI wrote this problem just now. */
+  generated?: boolean
+}
+
+export type SkillResult = {
+  skillId: string
+  name: string
+  /** Chance known before this attempt, or null if never practiced. */
+  before: number | null
+  after: number
+  phase: Phase
+  /** Mastered for the first time (or again) with this attempt. */
+  mastered: boolean
+  due: string | null
+}
+
+/** Learn until mastered; Secure while the memory is young; Maintain once it lasts. */
+export type Phase = 'new' | 'learn' | 'secure' | 'maintain'
+
+export type SkillProgress = {
+  skillId: string
+  /** Chance the student knows the skill, 0 to 1. */
+  known: number
+  phase: Phase
+  evidence: number
+  correct: number
+  lastPracticedAt: string | null
+  due: string | null
+  overdue: boolean
+  stability: number | null
+  reviews: number
+  lapses: number
+  /** Last time, a step using this skill was wrong while the student felt sure. */
+  confidentMiss: boolean
+  questionCount: number
+}
+
+export type NextItem = {
+  kind: 'continue' | 'review' | 'learn' | 'new'
+  questionId: string | null
+  skillId: string | null
+  label: string | null
+  topic: string | null
+  skillIds: string[]
+  reason: string
+  attemptId: string | null
+}
+
+export type NextUp = {
+  items: NextItem[]
+  counts: { due: number; weak: number; untried: number; practicable: number }
 }
 
 /** Sends a JSON body. */

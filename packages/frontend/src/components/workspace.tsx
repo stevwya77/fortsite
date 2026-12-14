@@ -3,17 +3,20 @@ import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
 import { Documents } from '@/components/documents'
 import { Practice } from '@/components/practice'
+import { Study } from '@/components/progress'
 import { inputClass } from '@/components/form'
 import { Review } from '@/components/review'
 import { Skills } from '@/components/skills'
 import { json, useApi, type Course, type Skill, type Starter } from '@/lib/api'
 
 type View =
+  | { name: 'study' }
   | { name: 'files' }
   | { name: 'bank' }
   | { name: 'skills' }
   | { name: 'review'; documentId: string }
-  | { name: 'practice'; attemptId: string }
+  /** `from` is the tab to go back to. */
+  | { name: 'practice'; attemptId: string; from: 'study' | 'bank' }
 
 const COURSE_KEY = 'fortsite.courseId'
 
@@ -24,7 +27,7 @@ export function Workspace() {
   const [starters, setStarters] = useState<Starter[]>([])
   const [courseId, setCourseId] = useState<string | null>(() => localStorage.getItem(COURSE_KEY))
   const [skills, setSkills] = useState<Skill[]>([])
-  const [view, setView] = useState<View>({ name: 'files' })
+  const [view, setView] = useState<View>({ name: 'study' })
   const [error, setError] = useState<string | null>(null)
 
   const loadCourses = useCallback(async () => {
@@ -74,6 +77,7 @@ export function Workspace() {
   }
 
   const tabs: { name: View['name']; label: string }[] = [
+    { name: 'study', label: 'Study' },
     { name: 'files', label: 'Files' },
     { name: 'bank', label: 'Question bank' },
     { name: 'skills', label: `Skills (${skills.length})` },
@@ -89,7 +93,7 @@ export function Workspace() {
             value={course.id}
             onChange={(e) => {
               setCourseId(e.target.value)
-              setView({ name: 'files' })
+              setView({ name: 'study' })
             }}
           >
             {courses.map((c) => (
@@ -110,7 +114,7 @@ export function Workspace() {
             className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
               view.name === t.name ||
               (view.name === 'review' && t.name === 'files') ||
-              (view.name === 'practice' && t.name === 'bank')
+              (view.name === 'practice' && t.name === view.from)
                 ? 'border-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
@@ -122,6 +126,9 @@ export function Workspace() {
 
       {error && <p className="text-sm text-destructive">{error}</p>}
 
+      {view.name === 'study' && (
+        <Study course={course} skills={skills} onPractice={(attemptId) => setView({ name: 'practice', attemptId, from: 'study' })} />
+      )}
       {view.name === 'files' && (
         <Documents
           course={course}
@@ -139,14 +146,19 @@ export function Workspace() {
         />
       )}
       {view.name === 'bank' && (
-        <Bank course={course} skills={skills} onPractice={(attemptId) => setView({ name: 'practice', attemptId })} />
+        <Bank
+          course={course}
+          skills={skills}
+          onPractice={(attemptId) => setView({ name: 'practice', attemptId, from: 'bank' })}
+        />
       )}
       {view.name === 'practice' && (
         <Practice
           key={view.attemptId}
           attemptId={view.attemptId}
-          onOpen={(attemptId) => setView({ name: 'practice', attemptId })}
-          onExit={() => setView({ name: 'bank' })}
+          backLabel={view.from === 'study' ? 'Back to Study' : 'Back to the bank'}
+          onOpen={(attemptId) => setView({ name: 'practice', attemptId, from: view.from })}
+          onExit={() => setView(view.from === 'study' ? { name: 'study' } : { name: 'bank' })}
         />
       )}
       {view.name === 'skills' && <Skills course={course} skills={skills} onChanged={loadSkills} />}

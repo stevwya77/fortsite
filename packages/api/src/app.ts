@@ -7,6 +7,7 @@ import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam, ty
 import { answerKeyError, type AnswerKind } from "./automata";
 import { readJson, UUID, type Env } from "./http";
 import { deletePhotos, photoKeys, practiceRoutes } from "./practice";
+import { progressRoutes } from "./progress";
 import { STARTER_GRAPHS } from "./starter-skills";
 import type { FileStorage } from "./storage";
 import type { Tutor } from "./tutor";
@@ -772,6 +773,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   });
 
   practiceRoutes(app, { db, storage, tutor, currentUser, userPrefix });
+  progressRoutes(app, { db, currentUser });
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {

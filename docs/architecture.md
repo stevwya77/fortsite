@@ -33,6 +33,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
 | AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
+| Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/mastery.ts`, `progress.ts` |
 | Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
@@ -81,7 +82,10 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/work` | Stages 3 to 5: typed work and/or a photo (`stage`, `step`, `text`, `photo`, as form data), checked |
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
-| `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4) |
+| `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4); the finished attempt shows how each skill moved |
+| `GET /courses/:id/progress` | Mastery, phase and next review date for every skill in a course (the pyramid) |
+| `GET /courses/:id/next` | What to practice next, each with its reason |
+| `POST /skills/:id/practice` | Drills one skill: the bank's smallest question using it that wasn't practiced today, else a short problem the AI writes |
 
 Uploads are capped at 4 MB because Lambda limits request size. Larger files will need direct-to-S3 uploads later.
 
@@ -113,6 +117,22 @@ A student practices a reviewed question from the bank. Each try is an **attempt*
 
 **What the AI gets and never gives:** to check or hint, the AI gets the question, the stored solution, the student's notes and the work (with the photo, if any). It's told to judge the student's work on its own merits, to point at where a problem is without fixing it, and never to repeat the solution. The browser never receives the solution's work: an attempt only carries outline lines, and decoys aren't marked. If the AI fails or isn't set up, the work is still saved, marked "not checked".
 
+## Mastery and reviews
+
+Every skill's mastery and review date are computed from the student's history, not stored, so they always agree with it (deleting an attempt removes its effect).
+
+**Evidence.** Each solve step that uses a skill gives one piece of evidence the first time it's checked in an attempt: right, half right, or wrong. Retrying after feedback doesn't count again, and asking for a hint or a smaller problem before the step is checked counts as wrong. Work the AI couldn't check isn't evidence. These rows are the `skill_evidence` table.
+
+**Mastery** is Bayesian knowledge tracing: the chance the student knows the skill, starting at 10% and updated with each piece of evidence (learn 10%, slip 10%, guess 25%). 95% is mastered, which takes 4 right steps in a row for a new skill and more with mistakes. One slip after mastery drops it to about 83%, not to zero.
+
+**Phases.** A skill is *new* with no evidence, *learning* until mastered, *secure* once mastered, and *maintaining* once its memory is expected to last 21 days or more.
+
+**Reviews** use FSRS (the ts-fsrs library), per skill. The first time a skill is mastered it gets a schedule, counted as a good first review. After that, each finished attempt that used the skill is a review, graded from how it went: a wrong step is Again; half-right work, a revealed outline or low confidence is Hard; all right is Good; all right, certain and with no hints is Easy. Reviews are whole days apart, since each one is a full question.
+
+**Next up** (`GET /courses/:id/next`) picks, in order: an unfinished question; up to 3 reviews, each the question covering the most due skills (one question reviews several), skipping questions practiced in the last day; up to 3 weak skills, lowest layer first, each traced down to a weaker prerequisite that's also being learned, or to a quick check of a prerequisite never practiced; then up to 3 questions not tried yet, foundations first. A weak skill is drilled with the bank's question that uses it with the fewest steps, or a short problem the AI writes when every such question was practiced today.
+
+**The pyramid** (`GET /courses/:id/progress`, the Study tab) shows each skill as a block in its layer: dashed if not practiced, cracked amber while learning, green once mastered, solid green once lasting, with a clock when a review is due and a warning when the student felt sure but got a step wrong.
+
 ## Data model
 
 | Table | Holds |
@@ -127,12 +147,13 @@ A student practices a reviewed question from the bank. Each try is an **attempt*
 | `step_skills` | Which skills each step uses |
 | `attempts` | One try at a question by one student: stage, goal and givens notes, whether the outline is done (or was shown), confidence, and the parent attempt for a smaller problem |
 | `stage_responses` | What the student did at a stage (typed work, an outline order, a photo, a hint asked for) and the verdict and feedback |
+| `skill_evidence` | One piece of mastery evidence: a skill, the attempt and solve step, and whether the first checked try was right, half right or wrong |
 
 For now every course belongs to one student, so the question bank is private like everything else. New courses can start from a starter skill graph (CS103's has 26 skills in 6 layers, from its public topic list) that the AI and the student then grow.
 
 Files are stored in S3 under `users/<user id>/documents/<document id>`, and photos of work under `users/<user id>/attempts/<attempt id>/<response id>`. The original file name is never part of the path. Deleting a user deletes their courses, skills, documents, questions and attempts (database cascade) and their whole S3 folder. Deleting an attempt, a question or a document also deletes the photos of work that belong to it.
 
-Still to come: skill mastery, the review schedule, syllabus weeks and exam weights. Each table arrives with the milestone that uses it.
+Mastery and review dates aren't stored; they're computed from `skill_evidence` and finished attempts. Still to come: syllabus weeks and exam weights. Each table arrives with the milestone that uses it.
 
 ### Changing the schema
 
@@ -145,6 +166,6 @@ Still to come: skill mastery, the review schedule, syllabus weeks and exam weigh
 1. **Foundations** (done): sign-in, database, every route checks who is asking.
 2. **Question bank** (done): AI splits uploaded exams into questions, solution steps and skills, which you review.
 3. **Solving flow** (done): five stages per question (unpack, outline, set up, solve, check), with step-level feedback, hints, exact automata checks and smaller problems.
-4. **Mastery and reviews:** per-skill mastery, spaced review scheduling, the progress pyramid.
+4. **Mastery and reviews** (done): per-skill mastery, spaced reviews per skill, "next up" picks, the progress pyramid.
 5. **Modes:** cram mode (ranked by exam weight) and study-along mode (from a syllabus).
 6. **Engagement:** exam readiness estimate, "crack repaired" moments, reminders without penalties.
