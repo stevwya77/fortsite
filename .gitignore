@@ -17,9 +17,6 @@ out
 *.pem
 *.key
 
-# deploy artifacts
-.open-next
-
 # local dev (API uploads, etc.)
 .local
 

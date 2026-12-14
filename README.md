@@ -48,7 +48,7 @@ fortsite/
 ├── packages/
 │   ├── api/            # Hono API → Lambda
 │   │   ├── drizzle/    # SQL migrations
-│   │   └── src/        # routes (app.ts), auth, storage, db/, AI (extract.ts)
+│   │   └── src/        # routes (app.ts), auth, storage, db/, AI (ai.ts, extract.ts, tutor.ts)
 │   └── frontend/       # React site
 ├── scripts/dev-local.ts
 └── sst.config.ts

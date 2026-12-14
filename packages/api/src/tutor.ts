@@ -1,7 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { ApiError as GeminiApiError, GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
+import { AiError, createAi, type AiFailure, type Ask, type Image, type Part } from "./ai";
 
 /**
  * The AI tutor for the solving flow: it checks a student's work one step at a
@@ -19,8 +17,6 @@ export type Tutor = {
   /** Writes a smaller problem that practices one step's skill. */
   smallerProblem(input: SmallerInput): Promise<PracticeProblem>;
 };
-
-export type Image = { bytes: Uint8Array; contentType: string };
 
 export type SolutionStep = { outline: string; work: string };
 
@@ -127,21 +123,34 @@ const STAGE_TASK: Record<WorkStage, (step: number | null, solution: SolutionStep
     "Stage 5, check. The student gives their final answer and says how it meets the goal. Check that the answer is correct and that it answers exactly what was asked (the right quantity, units, or the exact statement to prove). If the answer is wrong, say which part of the work to revisit, not what the answer is.",
 };
 
-/** Builds the tutor on top of whichever AI has a key. */
+const MESSAGES: Record<AiFailure, string> = {
+  busy: "The AI tutor is busy. Try again in a minute.",
+  rate_limit: "The free AI's per-minute or daily limit is used up. Try again later.",
+  rejected: "The AI tutor couldn't take this request.",
+  refused: "The AI tutor declined this request.",
+  too_long: "The AI tutor's answer was cut off. Try again.",
+  unreadable: "The AI tutor's answer couldn't be read. Try again.",
+};
+
+/** Builds the tutor on whichever AI has a key (see ai.ts), or returns null when neither does. */
 export function createTutor(keys: { anthropic?: string; gemini?: string }): Tutor | null {
-  const anthropic = keys.anthropic?.trim();
-  const gemini = keys.gemini?.trim();
-  const model = anthropic ? claudeModel(anthropic) : gemini ? geminiModel(gemini) : null;
-  return model ? tutorOn(model) : null;
+  const ask = createAi(keys, { label: "Tutor", timeoutMs: 3 * 60 * 1000 });
+  return ask ? tutorOn(ask) : null;
 }
 
-type Part = { text: string } | { image: Image };
-type Effort = "low" | "medium";
+/** One structured-output call, with failures turned into messages for the student. */
+type Model = <T extends z.ZodType>(schema: T, system: string, parts: Part[], effort: "low" | "medium") => Promise<z.infer<T>>;
 
-/** One structured-output call to an AI. */
-type Model = <T extends z.ZodType>(schema: T, system: string, parts: Part[], effort: Effort) => Promise<z.infer<T>>;
+export function tutorOn(ai: Ask): Tutor {
+  const ask: Model = async (schema, system, parts, effort) => {
+    try {
+      return await ai({ schema, system, parts, effort, maxTokens: 16000 });
+    } catch (err) {
+      if (err instanceof AiError) throw new TutorError(MESSAGES[err.reason]);
+      throw err;
+    }
+  };
 
-export function tutorOn(ask: Model): Tutor {
   return {
     async checkUnpack(input) {
       const text = `Course: ${input.courseName}\n\nQuestion:\n${input.prompt}\n\n${notesBlock(input.goal, input.givens)}\n\nStage 1, unpack. Check the notes: is the goal exactly what the question asks for, and do the givens include everything the question provides (including conditions that are easy to miss)? If something is missing, say what kind of thing is missing without solving anything. Use "correct" if both notes are complete, "partly" if something is missing, "incorrect" if the goal is wrong.`;
@@ -154,7 +163,7 @@ export function tutorOn(ask: Model): Tutor {
           text: `${questionBlock(input)}\n\n${notesBlock(input.goal, input.givens)}\n\n${STAGE_TASK[input.stage](input.step, input.solution)}\n\nThe student's work${input.photo ? " is in the photo" : ""}${input.text ? `${input.photo ? ", with this typed note" : ""}:\n${input.text}` : "."}`,
         },
       ];
-      if (input.photo) parts.push({ image: input.photo });
+      if (input.photo) parts.push({ file: input.photo });
       return ask(FeedbackSchema, RULES, parts, "medium");
     },
 
@@ -182,97 +191,5 @@ export function tutorOn(ask: Model): Tutor {
         "medium",
       );
     },
-  };
-}
-
-const CLAUDE_MODEL = "claude-opus-5-5";
-const GEMINI_MODEL = "gemini-3.8-flash";
-
-function claudeModel(apiKey: string): Model {
-  const client = new Anthropic({ apiKey, timeout: 3 * 60 * 1000, maxRetries: 1 });
-  return async (schema, system, parts, effort) => {
-    const content: Anthropic.Beta.BetaContentBlockParam[] = parts.map((p) =>
-      "text" in p
-        ? { type: "text", text: p.text }
-        : {
-            type: "image",
-            source: {
-              type: "base64",
-              media_type: p.image.contentType as "image/png" | "image/jpeg" | "image/webp",
-              data: Buffer.from(p.image.bytes).toString("base64"),
-            },
-          },
-    );
-    let message;
-    try {
-      message = await client.beta.messages.parse({
-        model: CLAUDE_MODEL,
-        max_tokens: 16000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort, format: betaZodOutputFormat(schema) },
-        system,
-        messages: [{ role: "user", content }],
-      });
-    } catch (err) {
-      if (err instanceof Anthropic.APIError) {
-        console.error(`Tutor API error ${err.status ?? ""}: ${err.message}`);
-        throw new TutorError(
-          err.status === 429 || (err.status ?? 0) >= 500
-            ? "The AI tutor is busy. Try again in a minute."
-            : "The AI tutor couldn't take this request.",
-        );
-      }
-      throw err;
-    }
-    if (message.stop_reason === "refusal") throw new TutorError("The AI tutor declined this request.");
-    if (!message.parsed_output) throw new TutorError("The AI tutor's answer couldn't be read. Try again.");
-    return message.parsed_output;
-  };
-}
-
-function geminiModel(apiKey: string): Model {
-  const ai = new GoogleGenAI({ apiKey });
-  return async (schema, system, parts, effort) => {
-    const { $schema: _version, ...jsonSchema } = z.toJSONSchema(schema);
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model: GEMINI_MODEL,
-        contents: parts.map((p) =>
-          "text" in p
-            ? { text: p.text }
-            : { inlineData: { mimeType: p.image.contentType, data: Buffer.from(p.image.bytes).toString("base64") } },
-        ),
-        config: {
-          systemInstruction: system,
-          responseMimeType: "application/json",
-          responseJsonSchema: jsonSchema,
-          thinkingConfig: { thinkingLevel: effort === "low" ? ThinkingLevel.LOW : ThinkingLevel.MEDIUM },
-          httpOptions: { timeout: 3 * 60 * 1000 },
-        },
-      });
-    } catch (err) {
-      if (err instanceof GeminiApiError) {
-        console.error(`Tutor API error ${err.status}: ${err.message}`);
-        throw new TutorError(
-          err.status === 429
-            ? "The free AI's per-minute or daily limit is used up. Try again later."
-            : err.status >= 500
-              ? "The AI tutor is busy. Try again in a minute."
-              : "The AI tutor couldn't take this request.",
-        );
-      }
-      throw err;
-    }
-    if (!response.text) throw new TutorError("The AI tutor declined this request.");
-    let parsed;
-    try {
-      parsed = schema.safeParse(JSON.parse(response.text));
-    } catch {
-      parsed = null;
-    }
-    if (!parsed?.success) throw new TutorError("The AI tutor's answer couldn't be read. Try again.");
-    return parsed.data;
   };
 }

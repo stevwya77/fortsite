@@ -31,7 +31,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `ClerkProvider` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
-| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/extract.ts`, `packages/api/src/tutor.ts` |
+| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
 | Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |

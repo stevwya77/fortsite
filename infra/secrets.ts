@@ -1,4 +1,4 @@
-// Set per stage with `sst secret set <Name> <value>` (see README).
+// Set per stage with `sst secret set <Name> <value>` (see docs/setup.md).
 export const secrets = {
   // Clerk dashboard → API keys.
   clerkSecretKey: new sst.Secret("ClerkSecretKey"),

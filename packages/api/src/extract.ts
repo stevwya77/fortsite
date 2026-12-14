@@ -1,7 +1,5 @@
-import Anthropic from "@anthropic-ai/sdk";
-import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { ApiError as GeminiApiError, FinishReason, GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
+import { AiError, createAi, type AiFailure, type Ask } from "./ai";
 
 /**
  * Splits an uploaded exam into questions, solution steps and skills, with
@@ -64,10 +62,6 @@ export const EXTRACTABLE_TYPES = new Set(["application/pdf", "image/png", "image
 /** A failure whose message is safe to show the student. */
 export class ExtractionError extends Error {}
 
-const CLAUDE_MODEL = "claude-opus-5-5";
-// Google's free tier covers this model. Free-tier content may be used by Google to improve its products.
-const GEMINI_MODEL = "gemini-3.8-flash";
-
 const SYSTEM_PROMPT = `You turn exam documents into a question bank for a study app.
 
 The app breaks each question into its solution steps and tags each step with the small skills it uses, so a student can practice the exact skills they are weak at. Students later put the outline lines in order before solving, with your decoy lines mixed in.
@@ -99,152 +93,40 @@ function checkType(contentType: string) {
   }
 }
 
-/**
- * Picks the AI from whichever key is set. Claude wins when both are, since
- * Anthropic doesn't train on API content; Gemini's free tier is the no-cost option.
- */
+const MESSAGES: Record<AiFailure, string> = {
+  busy: "The AI service is busy. Try again in a few minutes.",
+  rate_limit: "The free AI's daily or per-minute limit is used up. Try again later.",
+  rejected: "The AI service rejected the request. Check the API key and the file.",
+  refused: "The AI declined to process this document.",
+  too_long: "This document is too long to split in one go. Try uploading fewer pages.",
+  unreadable: "The AI's answer couldn't be read. Try again.",
+};
+
+/** Builds the extractor on whichever AI has a key (see ai.ts), or returns null when neither does. */
 export function createExtractor(keys: { anthropic?: string; gemini?: string }): QuestionExtractor | null {
-  const anthropic = keys.anthropic?.trim();
-  const gemini = keys.gemini?.trim();
-  if (anthropic) return createClaudeExtractor(anthropic);
-  if (gemini) return createGeminiExtractor(gemini);
-  return null;
+  // Splitting a whole exam can take several minutes.
+  const ask = createAi(keys, { label: "Extraction", timeoutMs: 9 * 60 * 1000 });
+  return ask ? extractorOn(ask) : null;
 }
 
-export function createClaudeExtractor(apiKey: string): QuestionExtractor {
-  // The SDK retries rate limits and network errors itself; extraction can take minutes.
-  const client = new Anthropic({ apiKey, timeout: 9 * 60 * 1000, maxRetries: 1 });
-
+export function extractorOn(ask: Ask): QuestionExtractor {
   return {
     async extract(input) {
-      const { file } = input;
-      checkType(file.contentType);
-      const data = Buffer.from(file.bytes).toString("base64");
-      const source: Anthropic.Beta.BetaContentBlockParam =
-        file.contentType === "application/pdf"
-          ? { type: "document", source: { type: "base64", media_type: "application/pdf", data } }
-          : {
-              type: "image",
-              source: {
-                type: "base64",
-                media_type: file.contentType as "image/png" | "image/jpeg" | "image/webp",
-                data,
-              },
-            };
-
-      const stream = client.beta.messages.stream({
-        model: CLAUDE_MODEL,
-        max_tokens: 64000,
-        // If the model declines, the API retries on a fallback model it picks.
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort: "high", format: betaZodOutputFormat(ExtractedExamSchema) },
-        system: SYSTEM_PROMPT,
-        messages: [
-          {
-            role: "user",
-            content: [
-              source,
-              { type: "text", text: instructions(input) },
-            ],
-          },
-        ],
-      });
-
-      let message;
+      checkType(input.file.contentType);
       try {
-        message = await stream.finalMessage();
-      } catch (err) {
-        if (err instanceof Anthropic.APIError) {
-          console.error(`Extraction API error ${err.status ?? ""}: ${err.message}`);
-          throw new ExtractionError(
-            err.status === 429 || (err.status ?? 0) >= 500
-              ? "The AI service is busy. Try again in a few minutes."
-              : "The AI service rejected the request. Check the API key and the file.",
-          );
-        }
-        throw err;
-      }
-
-      if (message.stop_reason === "refusal") {
-        throw new ExtractionError("The AI declined to process this document.");
-      }
-      if (message.stop_reason === "max_tokens") {
-        throw new ExtractionError("This document is too long to split in one go. Try uploading fewer pages.");
-      }
-      if (!message.parsed_output) {
-        throw new ExtractionError("The AI's answer couldn't be read. Try again.");
-      }
-      console.log(
-        `Extraction done: ${message.parsed_output.questions.length} questions, ` +
-          `${message.usage.input_tokens} input and ${message.usage.output_tokens} output tokens`,
-      );
-      return message.parsed_output;
-    },
-  };
-}
-
-export function createGeminiExtractor(apiKey: string): QuestionExtractor {
-  const ai = new GoogleGenAI({ apiKey });
-  // Gemini takes plain JSON Schema; the "$schema" version marker isn't needed.
-  const { $schema: _version, ...jsonSchema } = z.toJSONSchema(ExtractedExamSchema);
-
-  return {
-    async extract(input) {
-      const { file } = input;
-      checkType(file.contentType);
-
-      let response;
-      try {
-        response = await ai.models.generateContent({
-          model: GEMINI_MODEL,
-          contents: [
-            { inlineData: { mimeType: file.contentType, data: Buffer.from(file.bytes).toString("base64") } },
-            { text: instructions(input) },
-          ],
-          config: {
-            systemInstruction: SYSTEM_PROMPT,
-            responseMimeType: "application/json",
-            responseJsonSchema: jsonSchema,
-            thinkingConfig: { thinkingLevel: ThinkingLevel.HIGH },
-            maxOutputTokens: 65536,
-            httpOptions: { timeout: 9 * 60 * 1000 },
-          },
+        const exam = await ask({
+          schema: ExtractedExamSchema,
+          system: SYSTEM_PROMPT,
+          parts: [{ file: input.file }, { text: instructions(input) }],
+          effort: "high",
+          maxTokens: 64000,
         });
+        console.log(`Extraction done: ${exam.questions.length} questions`);
+        return exam;
       } catch (err) {
-        if (err instanceof GeminiApiError) {
-          console.error(`Extraction API error ${err.status}: ${err.message}`);
-          throw new ExtractionError(
-            err.status === 429
-              ? "The free AI's daily or per-minute limit is used up. Try again later."
-              : err.status >= 500
-                ? "The AI service is busy. Try again in a few minutes."
-                : "The AI service rejected the request. Check the API key and the file.",
-          );
-        }
+        if (err instanceof AiError) throw new ExtractionError(MESSAGES[err.reason]);
         throw err;
       }
-
-      const reason = response.candidates?.[0]?.finishReason;
-      if (reason === FinishReason.MAX_TOKENS) {
-        throw new ExtractionError("This document is too long to split in one go. Try uploading fewer pages.");
-      }
-      if (!response.text) {
-        throw new ExtractionError("The AI declined to process this document.");
-      }
-      let parsed;
-      try {
-        parsed = ExtractedExamSchema.safeParse(JSON.parse(response.text));
-      } catch {
-        parsed = null;
-      }
-      if (!parsed?.success) throw new ExtractionError("The AI's answer couldn't be read. Try again.");
-      const usage = response.usageMetadata;
-      console.log(
-        `Extraction done (Gemini): ${parsed.data.questions.length} questions, ` +
-          `${usage?.promptTokenCount ?? "?"} input and ${usage?.candidatesTokenCount ?? "?"} output tokens`,
-      );
-      return parsed.data;
     },
   };
 }

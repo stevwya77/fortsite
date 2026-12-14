@@ -2,6 +2,9 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: One shared file talks to the AI
+**Why:** Splitting exams and the tutor each had their own copy of the Claude and Gemini code (sending files, error handling, reading the answer). Now `ai.ts` holds it once and each caller only writes its prompts and its messages for students. Switching models, or adding a cheaper one, is a change in one place. Also moved the API to Node 22, since Node 20 is past end of life.
+
 ### 2026-12-14: The tutor checks work against the stored solution, never shows it
 **Why:** The learning research behind the app found that answer-giving AI lowered exam scores, while a tutor grounded in a checked solution was both accurate and helpful. So the AI gets the reviewed solution as a reference, is told to judge the student's own approach on its merits and point at the problem without fixing it, and the browser never receives the solution's work. Only reviewed questions (and the AI's own practice problems) can be practiced, so the reference has been checked by a person. The tutor uses the same AI as splitting (Gemini free now, Claude when its key is set), at lower effort, since a check should take seconds, not minutes.
 
