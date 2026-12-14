@@ -38,6 +38,12 @@ const ExtractedExamSchema = z.object({
       decoys: z
         .array(z.string())
         .describe("Two or three plausible but wrong outline lines, reflecting common mistakes."),
+      exactAnswer: z
+        .object({
+          kind: z.enum(["none", "dfa", "nfa", "regex"]),
+          key: z.string().describe("The answer in the app's text format, or empty when kind is none."),
+        })
+        .describe("The final answer, when it is a DFA, NFA or regular expression that code can check exactly."),
     }),
   ),
   newSkills: z.array(
@@ -71,6 +77,9 @@ For each question in the document:
 - Write the solution as 2 to 8 steps. If the document includes a solution, follow it; otherwise write a correct solution yourself. Each step has a short outline line that names the move without giving away the details, and the full work.
 - Tag each step with 1 to 3 skills. Reuse the course's existing skills whenever one fits, using its exact name. Only add a new skill when no existing one fits; keep new skills small and reusable across questions, not specific to one question.
 - Write 2 or 3 decoy outline lines: moves a student might plausibly but wrongly try.
+- If the question asks for a DFA, NFA or regular expression, also give it as exactAnswer so the app can check students' answers exactly. Otherwise use kind "none" and an empty key. Formats:
+  - DFA or NFA: one fact per line: "alphabet: a b", "start: q0", "accept: q1 q2", then one move per line like "q0 a -> q1" (several symbols: "q0 a, b -> q1"; NFA empty moves: "q0 ε -> q1"). A DFA needs exactly one move per state and symbol.
+  - Regex: first line "alphabet: a b", second line the regex using ∪ for union, * + ? after a part, parentheses, ε, Ø, and Σ for any symbol.
 
 Rules:
 - Never copy a person's name, student ID, email or signature into your output. If the document is a student's graded work, ignore their answers and marks; extract only the questions.

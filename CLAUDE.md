@@ -21,6 +21,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 
 - `packages/api/src/app.ts`: all routes. `createApp({ db, storage, auth })` takes its dependencies, so tests pass fakes.
 - `packages/api/src/extract.ts`: the AI call that splits an exam into questions, steps and skills (structured output). `createExtractor` uses Claude if `ANTHROPIC_API_KEY` is set, else Gemini's free tier if `GEMINI_API_KEY` is. `createApp` takes it as `extractor`, so tests use a fake. `src/starter-skills.ts`: the CS103 starter skill graph.
+- `packages/api/src/practice.ts`: the solving flow routes (attempts, the five stages, hints, smaller problems). `src/tutor.ts`: the AI tutor that checks work and gives hints, built like `extract.ts` and passed to `createApp` as `tutor` (tests use `fakeTutor()`). `src/automata.ts`: exact DFA, NFA and regex checks, no AI.
 - `packages/api/src/auth.ts`: Clerk token check. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
 - `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request.
 - `infra/`: SST resources and secrets. `sst.config.ts`: app config.
@@ -39,6 +40,7 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 - **Never enable IAM Identity Center** on this AWS account. It's an irreversible account conversion. Use `aws login` (see `docs/setup.md`).
 - **`verifyToken` from `@clerk/backend` returns the token claims directly and throws on failure.** It does not return `{ data, errors }`. Its TypeScript types are loose, so check the runtime behavior.
 - Splitting an exam waits for the AI inside the request (often 1 to 3 minutes), so the Lambda timeout is 10 minutes. The browser doesn't wait on it; it polls `GET /documents/:id` for `extractionStatus`.
+- The tutor must never send the solution's `work` to the browser. `GET /attempts/:id` returns outline lines only, and decoys aren't marked. A test checks this.
 - Claude Opus 5.5 rejects `budget_tokens`, `thinking: {type: "disabled"}` and assistant prefill. Control depth with `output_config.effort`.
 - Uploads go through Lambda, which caps request bodies at about 6 MB, so the app allows 4 MB.
 - The local API logs every request with `(with token)` or `(no token)` and the status code. Use that first when sign-in fails.

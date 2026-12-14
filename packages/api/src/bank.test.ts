@@ -28,6 +28,7 @@ const exam: ExtractedExam = {
         { outline: "Show both p and q are even", work: "...", skills: ["Parity arguments", "Direct proof"] },
       ],
       decoys: ["Assume it is irrational and derive that"],
+      exactAnswer: { kind: "none", key: "" },
     },
     {
       label: "2a",
@@ -36,6 +37,10 @@ const exam: ExtractedExam = {
       topic: "DFAs",
       steps: [{ outline: "Track parity in two states", work: "...", skills: ["dfas"] }],
       decoys: [],
+      exactAnswer: {
+        kind: "dfa",
+        key: "alphabet: a b\nstart: e\naccept: e\ne a -> o\ne b -> e\no a -> e\no b -> o",
+      },
     },
   ],
   newSkills: [

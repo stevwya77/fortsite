@@ -1,0 +1,466 @@
+import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { sql } from "drizzle-orm";
+import type { Db } from "./db";
+import { createLocalDb } from "./db/local";
+import type { ExtractedExam } from "./extract";
+import { gradeOutline } from "./practice";
+import { body, fakeExtractor, fakeTutor, pdf, photo, setup } from "./test-helpers";
+import { TutorError } from "./tutor";
+
+// The solving flow: attempts, the five stages, hints and the smaller-problem loop.
+
+let db: Db;
+beforeAll(async () => {
+  db = await createLocalDb();
+});
+beforeEach(async () => {
+  await db.execute(sql`truncate table users cascade`);
+});
+
+const evenAs = "alphabet: a b\nstart: e\naccept: e\ne a -> o\ne b -> e\no a -> e\no b -> o";
+
+const exam: ExtractedExam = {
+  questions: [
+    {
+      label: "1",
+      prompt: "Prove that if $n^2$ is even, then $n$ is even.",
+      points: 10,
+      topic: "Proofs",
+      steps: [
+        { outline: "Assume $n$ is odd, for contradiction", work: "SECRET-WORK-1", skills: ["Proof by contradiction"] },
+        { outline: "Write $n = 2k + 1$ and square it", work: "SECRET-WORK-2", skills: ["Direct proof"] },
+        { outline: "Conclude $n^2$ is odd, a contradiction", work: "SECRET-WORK-3", skills: ["Proof by contradiction"] },
+      ],
+      decoys: ["Assume $n^2$ is odd"],
+      exactAnswer: { kind: "none", key: "" },
+    },
+    {
+      label: "2",
+      prompt: "Prove that $\\sqrt 2$ is irrational.",
+      points: 5,
+      topic: "Proofs",
+      steps: [
+        { outline: "Assume $\\sqrt 2 = p/q$ in lowest terms", work: "...", skills: ["Proof by contradiction"] },
+        { outline: "Show $p$ and $q$ are both even", work: "...", skills: ["Direct proof"] },
+      ],
+      decoys: [],
+      exactAnswer: { kind: "none", key: "" },
+    },
+    {
+      label: "3",
+      prompt: "Design a DFA for strings with an even number of a's.",
+      points: 5,
+      topic: "DFAs",
+      steps: [{ outline: "Track the parity of a's in two states", work: "...", skills: ["DFAs"] }],
+      decoys: ["Count every a in its own state"],
+      exactAnswer: { kind: "dfa", key: evenAs },
+    },
+  ],
+  newSkills: [],
+};
+
+/** A CS103 course with the exam split into questions, each marked reviewed unless `drafts`. */
+async function bank(ctx: ReturnType<typeof setup>, { token = "token-alex", drafts = false } = {}) {
+  const { course } = await body(await ctx.send(token, "POST", "/courses", { name: "CS103", starter: "cs103" }));
+  const { document } = await body(await ctx.upload(token, { file: pdf(), title: "Midterm", courseId: course.id }));
+  expect((await ctx.send(token, "POST", `/documents/${document.id}/extract`)).status).toBe(200);
+  const { questions } = await body(await ctx.send(token, "GET", `/documents/${document.id}/questions`));
+  if (!drafts) for (const q of questions) await review(ctx, q, {}, token);
+  return { course, document, questions: questions as any[] };
+}
+
+function review(ctx: ReturnType<typeof setup>, q: any, changes: Record<string, unknown> = {}, token = "token-alex") {
+  return ctx.send(token, "PUT", `/questions/${q.id}`, {
+    label: q.label,
+    prompt: q.prompt,
+    points: q.points,
+    topic: q.topic,
+    status: "reviewed",
+    steps: q.steps.map((s: any) => ({ outline: s.outline, work: s.work, isDecoy: s.isDecoy, skillIds: s.skillIds })),
+    ...changes,
+  });
+}
+
+function context() {
+  const extractor = fakeExtractor();
+  extractor.next = exam;
+  const tutor = fakeTutor();
+  return { ctx: setup(db, { extractor, tutor }), tutor };
+}
+
+async function start(ctx: ReturnType<typeof setup>, questionId: string, token = "token-alex") {
+  const res = await ctx.send(token, "POST", `/questions/${questionId}/attempts`, {});
+  return { status: res.status, view: await body(res) };
+}
+
+/** Moves an attempt past unpack and outline. */
+async function throughOutline(ctx: ReturnType<typeof setup>, view: any, realOutlines: string[]) {
+  const id = view.attempt.id;
+  await ctx.send("token-alex", "POST", `/attempts/${id}/unpack`, { goal: "Show n is even", givens: "n^2 is even" });
+  const ids = realOutlines.map((o) => view.outlineBank.find((l: any) => l.outline === o).id);
+  const res = await ctx.send("token-alex", "POST", `/attempts/${id}/outline`, { stepIds: ids });
+  expect((await body(res)).correct).toBe(true);
+}
+
+describe("starting an attempt", () => {
+  test("only reviewed questions can be practiced, and an open attempt is picked up again", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx, { drafts: true });
+    const q = questions[0];
+
+    expect((await start(ctx, q.id)).status).toBe(409);
+    await review(ctx, q);
+
+    const first = await start(ctx, q.id);
+    expect(first.status).toBe(201);
+    expect(first.view.attempt.stage).toBe("unpack");
+    const again = await start(ctx, q.id);
+    expect(again.status).toBe(200);
+    expect(again.view.attempt.id).toBe(first.view.attempt.id);
+
+    const fresh = await ctx.send("token-alex", "POST", `/questions/${q.id}/attempts`, { fresh: true });
+    expect(fresh.status).toBe(201);
+    const list = await body(await ctx.send("token-alex", "GET", `/questions/${q.id}/attempts`));
+    expect(list.attempts).toHaveLength(2);
+  });
+
+  test("the attempt never sends the solution's work or which lines are decoys", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const text = JSON.stringify(view);
+    expect(text).not.toContain("SECRET-WORK");
+    expect(text).not.toContain("isDecoy");
+    expect(view.outlineBank).toHaveLength(4);
+    expect(view.outline).toBeNull();
+    // Shuffled, and never already in the right order.
+    const realOrder = view.outlineBank.map((l: any) => l.outline).filter((o: string) => !o.includes("$n^2$ is odd"));
+    expect(realOrder).not.toEqual(exam.questions[0]!.steps.map((s) => s.outline));
+  });
+});
+
+describe("the five stages", () => {
+  test("unpack, outline, set up, solve and check, end to end", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const id = view.attempt.id;
+
+    // Can't skip ahead without the notes.
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "outline" })).status).toBe(409);
+
+    // Stage 1: notes are saved and checked; the tutor never sees the solution here.
+    tutor.feedback = { verdict: "partly", feedback: "One condition is missing from the givens." };
+    const unpack = await body(
+      await ctx.send("token-alex", "POST", `/attempts/${id}/unpack`, { goal: "Show n is even", givens: "n^2 is even" }),
+    );
+    expect(unpack.response).toMatchObject({ stage: "unpack", verdict: "partly" });
+    expect(tutor.calls.at(-1)!.input.solution).toBeUndefined();
+    const moved = await body(await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "outline" }));
+    expect(moved.attempt).toMatchObject({ stage: "outline", goalNote: "Show n is even", givensNote: "n^2 is even" });
+
+    // Can't set up before the outline is in order.
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "setup" })).status).toBe(409);
+
+    // Stage 2: wrong orders get more specific feedback each try.
+    const idOf = (outline: string) => view.outlineBank.find((l: any) => l.outline === outline).id;
+    const [s1, s2, s3] = exam.questions[0]!.steps.map((s) => idOf(s.outline));
+    const decoy = idOf("Assume $n^2$ is odd");
+    const outline = (stepIds: string[]) => ctx.send("token-alex", "POST", `/attempts/${id}/outline`, { stepIds });
+
+    const try1 = await body(await outline([decoy, s2, s1]));
+    expect(try1.correct).toBe(false);
+    expect(try1.response.feedback).toContain("1 of 3 steps is in the right place");
+    expect(try1.response.feedback).toContain("One line you used doesn't belong");
+    expect(try1.response.feedback).toContain("One step is missing");
+    expect(try1.marks).toBeNull();
+    const try2 = await body(await outline([decoy, s2, s1]));
+    expect(try2.marks).toEqual(["wrong", "right", "wrong"]);
+    const try3 = await body(await outline([decoy, s2, s1]));
+    expect(try3.marks).toEqual(["extra", "right", "wrong"]);
+    expect((await outline(["not-a-step"])).status).toBe(400);
+    const right = await body(await outline([s1, s2, s3]));
+    expect(right).toMatchObject({ correct: true, marks: ["right", "right", "right"] });
+    expect((await outline([s1, s2, s3])).status).toBe(409);
+
+    // The ordered outline is now shown, with skills, still without the work.
+    const after = await body(await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "setup" }));
+    expect(after.outline.map((s: any) => s.outline)).toEqual(exam.questions[0]!.steps.map((s) => s.outline));
+    expect(after.outline[0].skills[0].name).toBe("Proof by contradiction");
+    expect(JSON.stringify(after)).not.toContain("SECRET-WORK");
+
+    // Stage 3: typed setup, checked by the tutor against the stored solution.
+    tutor.feedback = { verdict: "correct", feedback: "The assumption is stated correctly." };
+    const setupRes = await body(await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "setup", text: "Assume n odd" }));
+    expect(setupRes.response).toMatchObject({ stage: "setup", verdict: "correct", step: null });
+    const call = tutor.calls.at(-1)!;
+    expect(call.method).toBe("checkWork");
+    expect(call.input.solution[0].work).toBe("SECRET-WORK-1");
+    expect(call.input.goal).toBe("Show n is even");
+
+    // Stage 4: a photo of one step's work. It's stored by ID, and only the owner gets a link.
+    const solveRes = await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "solve", step: "1", photo: photo() });
+    expect(solveRes.status).toBe(200);
+    const solved = await body(solveRes);
+    expect(solved.response.step).toBe(1);
+    expect(solved.response.photoUrl).toContain(`/attempts/${id}/`);
+    expect(tutor.calls.at(-1)!.input.photo.contentType).toBe("image/jpeg");
+    expect(tutor.calls.at(-1)!.input.step).toBe(1);
+    expect([...ctx.files.keys()].some((k) => k.endsWith(solved.response.id) && !k.includes("work.jpg"))).toBe(true);
+
+    // Bad work submissions.
+    expect((await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "solve", step: "7", text: "x" })).status).toBe(400);
+    expect((await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "solve", step: "0" })).status).toBe(400);
+    expect(
+      (await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "setup", photo: photo("image/heic") })).status,
+    ).toBe(415);
+    expect((await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "unpack", text: "x" })).status).toBe(400);
+
+    // Can't finish before checking the answer against the goal.
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/finish`, { confidence: 3 })).status).toBe(409);
+
+    // Stage 5.
+    await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "check" });
+    const check = await body(
+      await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "check", text: "So n is even, as the goal says." }),
+    );
+    expect(check.response.stage).toBe("check");
+    const done = await body(await ctx.send("token-alex", "POST", `/attempts/${id}/finish`, { confidence: 3 }));
+    expect(done.attempt).toMatchObject({ stage: "done", confidence: 3 });
+    expect(done.attempt.finishedAt).toBeTruthy();
+    expect(done.responses.length).toBeGreaterThanOrEqual(8);
+
+    // A finished attempt is read-only; practicing again starts a new one.
+    expect((await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "check", text: "x" })).status).toBe(409);
+    expect((await start(ctx, questions[0].id)).status).toBe(201);
+  });
+
+  test("DFA answers are checked exactly, without the AI", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const q = questions.find((x) => x.label === "3");
+    expect(q.answerKind).toBe("dfa");
+    const { view } = await start(ctx, q.id);
+    await throughOutline(ctx, view, ["Track the parity of a's in two states"]);
+    const id = view.attempt.id;
+    const calls = tutor.calls.length;
+
+    const wrong = await body(
+      await ctx.sendForm("token-alex", `/attempts/${id}/work`, {
+        stage: "check",
+        text: "start: x\naccept: y\nx a -> y\nx b -> x\ny a -> x\ny b -> y",
+      }),
+    );
+    expect(wrong.response.verdict).toBe("incorrect");
+    expect(wrong.response.feedback).toContain("empty string");
+
+    const notDfa = await body(await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "check", text: "start: x\naccept: x" }));
+    expect(notDfa.response.verdict).toBe("unchecked");
+    expect(notDfa.response.feedback).toContain("no move");
+
+    const right = await body(
+      await ctx.sendForm("token-alex", `/attempts/${id}/work`, {
+        stage: "check",
+        text: "start: x\naccept: x\nx a -> y\nx b -> x\ny a -> x\ny b -> y",
+      }),
+    );
+    expect(right.response.verdict).toBe("correct");
+    expect(tutor.calls.length).toBe(calls);
+  });
+
+  test("an answer key that can't be read is refused when saving the question", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const res = await review(ctx, questions[0], { answerKind: "regex", answerKey: "alphabet: a b\n(ab" });
+    expect(res.status).toBe(400);
+    expect((await body(res)).error).toContain("closing parenthesis");
+    const ok = await body(await review(ctx, questions[0], { answerKind: "regex", answerKey: "alphabet: a b\n(ab)*" }));
+    expect(ok.question).toMatchObject({ answerKind: "regex", answerKey: "alphabet: a b\n(ab)*" });
+  });
+
+  test("if the AI fails, the work is still saved, marked not checked", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[1].id);
+    tutor.feedback = new TutorError("The AI tutor is busy. Try again in a minute.");
+    const res = await body(
+      await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/unpack`, { goal: "g", givens: "x" }),
+    );
+    expect(res.response).toMatchObject({ verdict: "unchecked", feedback: "Not checked: The AI tutor is busy. Try again in a minute." });
+    const reloaded = await body(await ctx.send("token-alex", "GET", `/attempts/${view.attempt.id}`));
+    expect(reloaded.attempt.goalNote).toBe("g");
+  });
+
+  test("without an AI key, work is saved unchecked and hints are off", async () => {
+    const extractor = fakeExtractor();
+    extractor.next = exam;
+    const ctx = setup(db, { extractor, tutor: null });
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    expect(view.tutorAvailable).toBe(false);
+    const res = await body(await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/unpack`, { goal: "g", givens: "x" }));
+    expect(res.response.verdict).toBe("unchecked");
+    expect((await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/hint`, { stage: "unpack" })).status).toBe(503);
+  });
+});
+
+describe("hints", () => {
+  test("three hints per step, each more direct, then none", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    await throughOutline(ctx, view, exam.questions[0]!.steps.map((s) => s.outline));
+    const id = view.attempt.id;
+    const hint = (step: number) => ctx.send("token-alex", "POST", `/attempts/${id}/hint`, { stage: "solve", step });
+
+    for (const level of [1, 2, 3]) {
+      const res = await body(await hint(0));
+      expect(res.response).toMatchObject({ kind: "hint", step: 0, feedback: `Hint level ${level}` });
+      expect(res.hintsLeft).toBe(3 - level);
+    }
+    expect((await hint(0)).status).toBe(409);
+    // Another step has its own hints.
+    expect((await body(await hint(1))).response.feedback).toBe("Hint level 1");
+    expect(tutor.calls.at(-1)!.input).toMatchObject({ stage: "solve", step: 1, level: 1 });
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/hint`, { stage: "solve" })).status).toBe(400);
+  });
+
+  test("seeing the outline is allowed and recorded", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/unpack`, { goal: "g", givens: "x" });
+    const shown = await body(await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/outline/reveal`));
+    expect(shown.attempt).toMatchObject({ outlineDone: true, outlineRevealed: true });
+    expect(shown.outline).toHaveLength(3);
+    expect(shown.responses.at(-1)).toMatchObject({ stage: "outline", kind: "reveal" });
+  });
+});
+
+describe("smaller problems", () => {
+  test("uses a smaller bank question that practices the step's skill", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const res = await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/smaller`, { step: 0 });
+    expect(res.status).toBe(201);
+    const child = await body(res);
+    expect(child.generated).toBe(false);
+    expect(child.question.label).toBe("2"); // 2 steps, uses Proof by contradiction
+    expect(child.attempt).toMatchObject({ depth: 1, parentAttemptId: view.attempt.id, parentStep: 0, focusSkill: "Proof by contradiction" });
+    expect(tutor.calls.some((c) => c.method === "smallerProblem")).toBe(false);
+
+    const parent = await body(await ctx.send("token-alex", "GET", `/attempts/${view.attempt.id}`));
+    expect(parent.children).toEqual([expect.objectContaining({ id: child.attempt.id, label: "2", parentStep: 0 })]);
+  });
+
+  test("has the AI write one when the bank has none, and stops two levels deep", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const q2 = questions.find((q) => q.label === "2");
+    const { view } = await start(ctx, q2.id);
+
+    // Question 2's skills appear only in bigger questions, so the AI writes a practice problem.
+    const res = await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/smaller`, { step: 1 });
+    expect(res.status).toBe(201);
+    const child = await body(res);
+    expect(child.generated).toBe(true);
+    expect(child.question).toMatchObject({ origin: "practice", label: "2 practice", stepCount: 2 });
+    expect(tutor.calls.at(-1)!.input.skills).toEqual(["Direct proof"]);
+
+    // The practice question is in the bank, tagged with the same skill.
+    const bankRes = await body(await ctx.send("token-alex", "GET", `/questions/${child.question.id}`));
+    expect(bankRes.question).toMatchObject({ origin: "practice", status: "draft", sourceQuestionId: q2.id });
+    expect(bankRes.question.steps.filter((s: any) => !s.isDecoy)[0].skillIds).toEqual(q2.steps[1].skillIds);
+
+    const grandchild = await body(await ctx.send("token-alex", "POST", `/attempts/${child.attempt.id}/smaller`, { step: 0 }));
+    expect(grandchild.attempt.depth).toBe(2);
+    expect((await ctx.send("token-alex", "POST", `/attempts/${grandchild.attempt.id}/smaller`, { step: 0 })).status).toBe(409);
+  });
+
+  test("splitting the exam again keeps AI-written practice problems", async () => {
+    const { ctx } = context();
+    const { questions, document } = await bank(ctx);
+    const q2 = questions.find((q) => q.label === "2");
+    const { view } = await start(ctx, q2.id);
+    const child = await body(await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/smaller`, { step: 1 }));
+    await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    expect((await ctx.send("token-alex", "GET", `/questions/${child.question.id}`)).status).toBe(200);
+    expect((await ctx.send("token-alex", "GET", `/attempts/${child.attempt.id}`)).status).toBe(200);
+  });
+});
+
+describe("privacy", () => {
+  test("another student can't see or touch my attempts", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const id = view.attempt.id;
+
+    expect((await ctx.send("token-sam", "POST", `/questions/${questions[0].id}/attempts`, {})).status).toBe(404);
+    expect((await ctx.send("token-sam", "GET", `/questions/${questions[0].id}/attempts`)).status).toBe(404);
+    expect((await ctx.send("token-sam", "GET", `/attempts/${id}`)).status).toBe(404);
+    expect((await ctx.send("token-sam", "DELETE", `/attempts/${id}`)).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/unpack`, { goal: "g", givens: "x" })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/stage`, { stage: "unpack" })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/outline`, { stepIds: ["x"] })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/outline/reveal`)).status).toBe(404);
+    expect((await ctx.sendForm("token-sam", `/attempts/${id}/work`, { stage: "setup", text: "x" })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/hint`, { stage: "unpack" })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/smaller`, { step: 0 })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/finish`, { confidence: 2 })).status).toBe(404);
+    expect((await ctx.send("token-sam", "GET", "/attempts/not-a-uuid")).status).toBe(404);
+
+    const mine = await body(await ctx.send("token-alex", "GET", `/attempts/${id}`));
+    expect(mine.attempt.goalNote).toBe("");
+  });
+
+  test("a smaller problem never comes from another student's bank", async () => {
+    const { ctx } = context();
+    await bank(ctx, { token: "token-sam" }); // Sam has the small question 2 too
+    const extractor = ctx.extractor as ReturnType<typeof fakeExtractor>;
+    extractor.next = { questions: [exam.questions[0]!], newSkills: [] };
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const child = await body(await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/smaller`, { step: 0 }));
+    expect(child.generated).toBe(true);
+  });
+
+  test("photos are deleted with their attempt, their question, and their document", async () => {
+    const { ctx } = context();
+    const { questions, document } = await bank(ctx);
+    const photoCount = () => [...ctx.files.keys()].filter((k) => k.includes("/attempts/")).length;
+
+    const withPhoto = async (questionId: string) => {
+      const { view } = await start(ctx, questionId);
+      const real = questions.find((q) => q.id === questionId).steps.filter((s: any) => !s.isDecoy);
+      await throughOutline(ctx, view, real.map((s: any) => s.outline));
+      await ctx.sendForm("token-alex", `/attempts/${view.attempt.id}/work`, { stage: "setup", photo: photo() });
+      return view.attempt.id;
+    };
+
+    const a = await withPhoto(questions[0].id);
+    expect(photoCount()).toBe(1);
+    await ctx.send("token-alex", "DELETE", `/attempts/${a}`);
+    expect(photoCount()).toBe(0);
+
+    await withPhoto(questions[1].id);
+    await ctx.send("token-alex", "DELETE", `/questions/${questions[1].id}`);
+    expect(photoCount()).toBe(0);
+
+    await withPhoto(questions[2].id);
+    await ctx.send("token-alex", "DELETE", `/documents/${document.id}`);
+    expect(photoCount()).toBe(0);
+  });
+});
+
+describe("grading an outline", () => {
+  test("only the exact order is correct", () => {
+    const decoys = new Set(["d"]);
+    expect(gradeOutline(["a", "b"], ["a", "b"], decoys, 1).correct).toBe(true);
+    expect(gradeOutline(["b", "a"], ["a", "b"], decoys, 1)).toMatchObject({ correct: false, verdict: "incorrect" });
+    expect(gradeOutline(["a", "b", "d"], ["a", "b"], decoys, 1).feedback).toBe(
+      "2 of 2 steps are in the right place. One line you used doesn't belong in this solution.",
+    );
+  });
+});

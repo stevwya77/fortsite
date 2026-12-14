@@ -1,11 +1,35 @@
 import { useEffect, useState } from 'react'
+import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/form'
 import { RichText } from '@/components/rich-text'
-import { useApi, type Course, type Question, type Skill } from '@/lib/api'
+import { json, useApi, type AttemptView, type Course, type Question, type Skill } from '@/lib/api'
 
 /** Every question in a course, optionally only those that use one skill. */
-export function Bank({ course, skills }: { course: Course; skills: Skill[] }) {
+export function Bank({
+  course,
+  skills,
+  onPractice,
+}: {
+  course: Course
+  skills: Skill[]
+  /** Opens the practice screen for an attempt. */
+  onPractice: (attemptId: string) => void
+}) {
   const api = useApi()
+  const [starting, setStarting] = useState<string | null>(null)
+
+  // Picks up an unfinished attempt at this question, or starts one.
+  async function practice(questionId: string) {
+    setStarting(questionId)
+    setError(null)
+    try {
+      const res = await api<AttemptView>(`/questions/${questionId}/attempts`, json('POST', {}))
+      onPractice(res.attempt.id)
+    } catch (err) {
+      setError((err as Error).message)
+      setStarting(null)
+    }
+  }
   const [skillId, setSkillId] = useState('')
   const [questions, setQuestions] = useState<Question[] | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -56,12 +80,21 @@ export function Bank({ course, skills }: { course: Course; skills: Skill[] }) {
         const tagged = [...new Set(q.steps.flatMap((s) => s.skillIds))]
         return (
           <article key={q.id} className="flex flex-col gap-2 rounded-lg border p-4">
-            <p className="text-xs text-muted-foreground">
-              Question {q.label}
-              {q.points !== null && ` · ${q.points} points`}
-              {q.topic && ` · ${q.topic}`}
-              {q.status === 'draft' && ' · not reviewed yet'}
-            </p>
+            <div className="flex items-start justify-between gap-3">
+              <p className="text-xs text-muted-foreground">
+                Question {q.label}
+                {q.points !== null && ` · ${q.points} points`}
+                {q.topic && ` · ${q.topic}`}
+                {q.origin === 'practice' ? ' · practice problem the AI wrote' : q.status === 'draft' && ' · not reviewed yet'}
+              </p>
+              {q.status === 'reviewed' || q.origin === 'practice' ? (
+                <Button size="sm" disabled={starting !== null} onClick={() => practice(q.id)}>
+                  {starting === q.id ? 'Opening…' : 'Practice'}
+                </Button>
+              ) : (
+                <span className="text-xs text-muted-foreground">Review it under Files to practice</span>
+              )}
+            </div>
             <RichText text={q.prompt} />
             <div className="flex flex-wrap gap-1">
               {tagged.map((id) => (

@@ -3,6 +3,7 @@ import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
 import type { ExtractedExam, ExtractInput, QuestionExtractor } from "./extract";
 import type { FileStorage } from "./storage";
+import type { Feedback, PracticeProblem, Tutor } from "./tutor";
 
 // Tests run against a real (embedded) Postgres, fake storage, fake sign-in and
 // a fake AI, so they need no AWS, no Clerk, no Anthropic and no network.
@@ -27,7 +28,47 @@ export function fakeExtractor(): FakeExtractor {
   return fake;
 }
 
-export function setup(db: Db, options: { extractor?: QuestionExtractor | null } = {}) {
+export type FakeTutor = Tutor & {
+  calls: { method: string; input: any }[];
+  feedback: Feedback | Error;
+  problem: PracticeProblem;
+};
+
+export function fakeTutor(): FakeTutor {
+  const fake: FakeTutor = {
+    calls: [],
+    feedback: { verdict: "correct", feedback: "Looks right." },
+    problem: {
+      prompt: "Prove that the sum of two even numbers is even.",
+      steps: [
+        { outline: "Write both numbers using the definition of even", work: "$a = 2k$, $b = 2m$" },
+        { outline: "Add and factor out 2", work: "$a + b = 2(k + m)$" },
+      ],
+      decoys: ["Assume the sum is odd"],
+    },
+    async checkUnpack(input) {
+      fake.calls.push({ method: "checkUnpack", input });
+      if (fake.feedback instanceof Error) throw fake.feedback;
+      return fake.feedback;
+    },
+    async checkWork(input) {
+      fake.calls.push({ method: "checkWork", input });
+      if (fake.feedback instanceof Error) throw fake.feedback;
+      return fake.feedback;
+    },
+    async hint(input) {
+      fake.calls.push({ method: "hint", input });
+      return `Hint level ${input.level}`;
+    },
+    async smallerProblem(input) {
+      fake.calls.push({ method: "smallerProblem", input });
+      return fake.problem;
+    },
+  };
+  return fake;
+}
+
+export function setup(db: Db, options: { extractor?: QuestionExtractor | null; tutor?: Tutor | null } = {}) {
   const files = new Map<string, File>();
   const deletedAccounts: string[] = [];
   const storage: FileStorage = {
@@ -58,7 +99,8 @@ export function setup(db: Db, options: { extractor?: QuestionExtractor | null } 
     },
   };
   const extractor = options.extractor === undefined ? fakeExtractor() : options.extractor;
-  const app = createApp({ db, storage, auth, extractor });
+  const tutor = options.tutor === undefined ? fakeTutor() : options.tutor;
+  const app = createApp({ db, storage, auth, extractor, tutor });
 
   const as = (token: string) => ({ authorization: `Bearer ${token}` });
   const upload = (token: string, fields: Record<string, string | File>) => {
@@ -72,10 +114,19 @@ export function setup(db: Db, options: { extractor?: QuestionExtractor | null } 
       headers: { ...as(token), "content-type": "application/json" },
       body: json === undefined ? undefined : JSON.stringify(json),
     });
-  return { app, files, deletedAccounts, extractor, as, upload, send };
+  /** Sends multipart form data, such as a photo of work. */
+  const sendForm = (token: string, path: string, fields: Record<string, string | File>) => {
+    const form = new FormData();
+    for (const [k, v] of Object.entries(fields)) form.append(k, v);
+    return app.request(path, { method: "POST", body: form, headers: as(token) });
+  };
+  return { app, files, deletedAccounts, extractor, tutor, as, upload, send, sendForm };
 }
 
 // Response bodies are loosely typed in tests.
 export const body = (res: Response): Promise<any> => res.json();
+
+export const photo = (type = "image/jpeg") =>
+  new File(["handwriting"], `work.${type.split("/")[1]}`, { type });
 
 export const pdf = (name = "midterm.pdf") => new File(["question 1"], name, { type: "application/pdf" });

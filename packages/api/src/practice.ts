@@ -1,0 +1,724 @@
+import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import type { Hono } from "hono";
+import { z } from "zod";
+import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
+import { schema, type Db } from "./db";
+import { readJson, UUID, type Env } from "./http";
+import type { FileStorage } from "./storage";
+import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
+
+// The solving flow (milestone 3). A student practices one question in five
+// stages: unpack, outline, set up, solve, check. Each stage's work and the
+// feedback on it is saved as a stage response. Stuck on a step, the student
+// can branch into a smaller problem for that step's skill, two levels deep.
+
+const { attempts, stageResponses, questions, steps, stepSkills, skills, documents, courses } = schema;
+
+type Attempt = schema.Attempt;
+type Question = schema.Question;
+
+/** Photos of handwritten work: the same limits and types as uploads the AI can read. */
+const MAX_PHOTO_BYTES = 4 * 1024 * 1024;
+const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+/** The smaller-problem loop stops here so the student doesn't get lost. */
+export const MAX_DEPTH = 2;
+/** Hints per step get more direct each time, up to this many. */
+export const MAX_HINTS = 3;
+
+const WORK_STAGES = ["setup", "solve", "check"] as const;
+const STAGES_AFTER_OUTLINE = new Set(["setup", "solve", "check"]);
+
+type Deps = {
+  db: Db;
+  storage: FileStorage;
+  tutor: Tutor | null;
+  currentUser: (authUserId: string) => Promise<schema.User>;
+  userPrefix: (userId: string) => string;
+};
+
+export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser, userPrefix }: Deps) {
+  async function ownedAttempt(authUserId: string, id: string) {
+    if (!UUID.test(id)) return null;
+    const user = await currentUser(authUserId);
+    const [row] = await db
+      .select()
+      .from(attempts)
+      .where(and(eq(attempts.id, id), eq(attempts.ownerId, user.id)));
+    return row ? { user, attempt: row } : null;
+  }
+
+  /** A question with its steps (in order), each step's skills, and its course. */
+  async function questionDetail(questionId: string) {
+    const [row] = await db
+      .select({ question: questions, courseId: documents.courseId, courseName: courses.name })
+      .from(questions)
+      .innerJoin(documents, eq(documents.id, questions.documentId))
+      .leftJoin(courses, eq(courses.id, documents.courseId))
+      .where(eq(questions.id, questionId));
+    if (!row) return null;
+    const stepRows = await db.select().from(steps).where(eq(steps.questionId, questionId)).orderBy(asc(steps.position));
+    const tags = stepRows.length
+      ? await db
+          .select({ stepId: stepSkills.stepId, skillId: skills.id, name: skills.name })
+          .from(stepSkills)
+          .innerJoin(skills, eq(skills.id, stepSkills.skillId))
+          .where(inArray(stepSkills.stepId, stepRows.map((s) => s.id)))
+      : [];
+    const withSkills = stepRows.map((s) => ({ ...s, skills: tags.filter((t) => t.stepId === s.id) }));
+    return {
+      question: row.question,
+      courseId: row.courseId,
+      courseName: row.courseName ?? "this course",
+      real: withSkills.filter((s) => !s.isDecoy),
+      decoys: withSkills.filter((s) => s.isDecoy),
+    };
+  }
+  type Detail = NonNullable<Awaited<ReturnType<typeof questionDetail>>>;
+
+  const canPractice = (q: Question) => q.status === "reviewed" || q.origin === "practice";
+
+  async function view(attempt: Attempt) {
+    const detail = await questionDetail(attempt.questionId);
+    if (!detail) return null;
+    const responses = await db
+      .select()
+      .from(stageResponses)
+      .where(eq(stageResponses.attemptId, attempt.id))
+      .orderBy(asc(stageResponses.createdAt));
+    const children = await db
+      .select({ attempt: attempts, label: questions.label })
+      .from(attempts)
+      .innerJoin(questions, eq(questions.id, attempts.questionId))
+      .where(eq(attempts.parentAttemptId, attempt.id))
+      .orderBy(asc(attempts.createdAt));
+    const [focus] = attempt.focusSkillId
+      ? await db.select({ name: skills.name }).from(skills).where(eq(skills.id, attempt.focusSkillId))
+      : [];
+    const q = detail.question;
+    return {
+      attempt: {
+        id: attempt.id,
+        stage: attempt.stage,
+        depth: attempt.depth,
+        parentAttemptId: attempt.parentAttemptId,
+        parentStep: attempt.parentStep,
+        focusSkill: focus?.name ?? null,
+        goalNote: attempt.goalNote,
+        givensNote: attempt.givensNote,
+        outlineDone: attempt.outlineDone,
+        outlineRevealed: attempt.outlineRevealed,
+        confidence: attempt.confidence,
+        createdAt: attempt.createdAt,
+        finishedAt: attempt.finishedAt,
+      },
+      question: {
+        id: q.id,
+        label: q.label,
+        prompt: q.prompt,
+        points: q.points,
+        topic: q.topic,
+        origin: q.origin,
+        status: q.status,
+        // Whether the final answer is checked exactly by code. The key itself stays on the server.
+        answerKind: q.answerKind,
+        stepCount: detail.real.length,
+      },
+      // Real steps and decoys, shuffled the same way every time for this attempt.
+      outlineBank: shuffle(
+        [...detail.real, ...detail.decoys].map((s) => ({ id: s.id, outline: s.outline })),
+        attempt.id,
+        detail.real.map((s) => s.id),
+      ),
+      // The ordered outline, once the student has earned it. Never the work.
+      outline: attempt.outlineDone
+        ? detail.real.map((s) => ({ outline: s.outline, skills: s.skills.map((t) => ({ id: t.skillId, name: t.name })) }))
+        : null,
+      responses: await Promise.all(responses.map(publicResponse)),
+      children: children.map((c) => ({
+        id: c.attempt.id,
+        label: c.label,
+        stage: c.attempt.stage,
+        parentStep: c.attempt.parentStep,
+        finishedAt: c.attempt.finishedAt,
+      })),
+      tutorAvailable: tutor !== null,
+    };
+  }
+
+  async function publicResponse(r: schema.StageResponse) {
+    return {
+      id: r.id,
+      stage: r.stage,
+      step: r.stepPosition,
+      kind: r.kind,
+      text: r.text,
+      photoUrl: r.photoKey ? await storage.signedUrl(r.photoKey) : null,
+      verdict: r.verdict,
+      feedback: r.feedback,
+      createdAt: r.createdAt,
+    };
+  }
+
+  async function saveResponse(values: typeof stageResponses.$inferInsert) {
+    const [row] = await db.insert(stageResponses).values(values).returning();
+    await db.update(attempts).set({ updatedAt: new Date() }).where(eq(attempts.id, values.attemptId));
+    return publicResponse(row!);
+  }
+
+  /** Runs an AI check, turning a failure into feedback so the student's work is never lost. */
+  async function aiFeedback(run: (t: Tutor) => Promise<Feedback>) {
+    if (!tutor) {
+      return { verdict: "unchecked" as const, feedback: "The AI tutor isn't set up on this server, so this wasn't checked." };
+    }
+    try {
+      const result = await run(tutor);
+      return {
+        verdict: result.verdict === "unreadable" ? ("unchecked" as const) : result.verdict,
+        feedback:
+          result.verdict === "unreadable" && !result.feedback
+            ? "The photo couldn't be read. Try a sharper, well-lit photo."
+            : result.feedback,
+      };
+    } catch (err) {
+      if (err instanceof TutorError) return { verdict: "unchecked" as const, feedback: `Not checked: ${err.message}` };
+      throw err;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+
+  // Starts practicing a question, or picks up the unfinished attempt (unless `fresh`).
+  app.post("/questions/:id/attempts", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const id = c.req.param("id");
+    const [question] = UUID.test(id)
+      ? await db
+          .select()
+          .from(questions)
+          .where(and(eq(questions.id, id), eq(questions.ownerId, user.id)))
+      : [];
+    if (!question) return c.json({ error: "Not found" }, 404);
+    const input = await readJson(c, z.object({ fresh: z.boolean().optional() }).optional());
+    if (!input.ok) return input.response;
+    if (!canPractice(question)) {
+      return c.json({ error: "Review this question first, so you practice against a solution you've checked." }, 409);
+    }
+    const detail = await questionDetail(question.id);
+    if (!detail?.real.length) return c.json({ error: "This question has no solution steps yet. Add them under Review." }, 409);
+
+    if (!input.data?.fresh) {
+      const [open] = await db
+        .select()
+        .from(attempts)
+        .where(
+          and(
+            eq(attempts.ownerId, user.id),
+            eq(attempts.questionId, question.id),
+            isNull(attempts.parentAttemptId),
+            isNull(attempts.finishedAt),
+          ),
+        )
+        .orderBy(desc(attempts.updatedAt))
+        .limit(1);
+      if (open) return c.json(await view(open));
+    }
+    const [created] = await db.insert(attempts).values({ ownerId: user.id, questionId: question.id }).returning();
+    return c.json(await view(created!), 201);
+  });
+
+  // Past attempts at one question (not the smaller problems inside them).
+  app.get("/questions/:id/attempts", async (c) => {
+    const user = await currentUser(c.get("authUserId"));
+    const id = c.req.param("id");
+    if (!UUID.test(id)) return c.json({ error: "Not found" }, 404);
+    const [question] = await db
+      .select({ id: questions.id })
+      .from(questions)
+      .where(and(eq(questions.id, id), eq(questions.ownerId, user.id)));
+    if (!question) return c.json({ error: "Not found" }, 404);
+    const rows = await db
+      .select()
+      .from(attempts)
+      .where(and(eq(attempts.ownerId, user.id), eq(attempts.questionId, id), isNull(attempts.parentAttemptId)))
+      .orderBy(desc(attempts.createdAt));
+    return c.json({
+      attempts: rows.map((a) => ({ id: a.id, stage: a.stage, createdAt: a.createdAt, finishedAt: a.finishedAt })),
+    });
+  });
+
+  app.get("/attempts/:id", async (c) => {
+    const found = await ownedAttempt(c.get("authUserId"), c.req.param("id"));
+    if (!found) return c.json({ error: "Not found" }, 404);
+    const result = await view(found.attempt);
+    if (!result) return c.json({ error: "Not found" }, 404);
+    return c.json(result);
+  });
+
+  app.delete("/attempts/:id", async (c) => {
+    const found = await ownedAttempt(c.get("authUserId"), c.req.param("id"));
+    if (!found) return c.json({ error: "Not found" }, 404);
+    const keys = await photoKeys(db, { attemptIds: [found.attempt.id] });
+    await db.delete(attempts).where(eq(attempts.id, found.attempt.id));
+    await deletePhotos(storage, keys);
+    return c.json({ deleted: true });
+  });
+
+  /** Loads an attempt that can still be worked on, with its question. */
+  async function workable(authUserId: string, id: string) {
+    const found = await ownedAttempt(authUserId, id);
+    if (!found) return { error: "Not found", status: 404 as const };
+    if (found.attempt.finishedAt) return { error: "This attempt is finished. Start a new one to practice again.", status: 409 as const };
+    const detail = await questionDetail(found.attempt.questionId);
+    if (!detail) return { error: "Not found", status: 404 as const };
+    return { ...found, detail };
+  }
+
+  // Stage 1: the goal and the givens, in the student's own words.
+  app.post("/attempts/:id/unpack", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    const input = await readJson(c, z.object({ goal: z.string().trim().min(1).max(4000), givens: z.string().trim().min(1).max(4000) }));
+    if (!input.ok) return input.response;
+    const { goal, givens } = input.data;
+    await db.update(attempts).set({ goalNote: goal, givensNote: givens }).where(eq(attempts.id, w.attempt.id));
+    const result = await aiFeedback((t) =>
+      t.checkUnpack({ courseName: w.detail.courseName, prompt: w.detail.question.prompt, goal, givens }),
+    );
+    const response = await saveResponse({
+      attemptId: w.attempt.id,
+      stage: "unpack",
+      kind: "submit",
+      text: `Goal: ${goal}\nGivens: ${givens}`,
+      ...result,
+    });
+    return c.json({ response });
+  });
+
+  // Moves between stages. Going back is always allowed; going forward needs
+  // the notes from stage 1, and the outline before setting up or solving.
+  app.post("/attempts/:id/stage", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    const input = await readJson(c, z.object({ stage: z.enum(["unpack", "outline", "setup", "solve", "check"]) }));
+    if (!input.ok) return input.response;
+    const { stage } = input.data;
+    const { attempt } = w;
+    if (stage !== "unpack" && (!attempt.goalNote || !attempt.givensNote)) {
+      return c.json({ error: "Write down the goal and the givens first." }, 409);
+    }
+    if (STAGES_AFTER_OUTLINE.has(stage) && !attempt.outlineDone) {
+      return c.json({ error: "Put the outline in order first (or choose to see it)." }, 409);
+    }
+    const [updated] = await db
+      .update(attempts)
+      .set({ stage, updatedAt: new Date() })
+      .where(eq(attempts.id, attempt.id))
+      .returning();
+    return c.json(await view(updated!));
+  });
+
+  // Stage 2: the student's order for the outline. Checked exactly, no AI.
+  app.post("/attempts/:id/outline", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    if (w.attempt.outlineDone) return c.json({ error: "The outline is already done." }, 409);
+    const input = await readJson(c, z.object({ stepIds: z.array(z.string()).min(1).max(60) }));
+    if (!input.ok) return input.response;
+    const { stepIds } = input.data;
+    const realIds = w.detail.real.map((s) => s.id);
+    const decoyIds = new Set(w.detail.decoys.map((s) => s.id));
+    const known = new Set([...realIds, ...decoyIds]);
+    if (new Set(stepIds).size !== stepIds.length || !stepIds.every((id) => known.has(id))) {
+      return c.json({ error: "These lines don't match the question. Reload the page; it may have been edited." }, 400);
+    }
+
+    const [{ tries }] = (await db
+      .select({ tries: sql<number>`count(*)::int` })
+      .from(stageResponses)
+      .where(
+        and(eq(stageResponses.attemptId, w.attempt.id), eq(stageResponses.stage, "outline"), eq(stageResponses.kind, "submit")),
+      )) as [{ tries: number }];
+    const attempt = tries + 1;
+    const result = gradeOutline(stepIds, realIds, decoyIds, attempt);
+    const outlineById = new Map([...w.detail.real, ...w.detail.decoys].map((s) => [s.id, s.outline]));
+    if (result.correct) {
+      await db.update(attempts).set({ outlineDone: true }).where(eq(attempts.id, w.attempt.id));
+    }
+    const response = await saveResponse({
+      attemptId: w.attempt.id,
+      stage: "outline",
+      kind: "submit",
+      text: stepIds.map((id, i) => `${i + 1}. ${outlineById.get(id)}`).join("\n"),
+      verdict: result.verdict,
+      feedback: result.feedback,
+    });
+    return c.json({ response, marks: result.marks, correct: result.correct });
+  });
+
+  // Stage 2, when stuck: show the outline. Recorded, since it's a big hint.
+  app.post("/attempts/:id/outline/reveal", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    if (!w.attempt.outlineDone) {
+      await db.update(attempts).set({ outlineDone: true, outlineRevealed: true }).where(eq(attempts.id, w.attempt.id));
+      await saveResponse({ attemptId: w.attempt.id, stage: "outline", kind: "reveal", verdict: "unchecked" });
+    }
+    const [updated] = await db.select().from(attempts).where(eq(attempts.id, w.attempt.id));
+    return c.json(await view(updated!));
+  });
+
+  // Stages 3 to 5: typed work and/or a photo of handwritten work, checked one
+  // step at a time. Sent as multipart form data: stage, step, text, photo.
+  app.post("/attempts/:id/work", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    if (!w.attempt.outlineDone) return c.json({ error: "Put the outline in order first." }, 409);
+    if (!(c.req.header("content-type") ?? "").includes("multipart/form-data")) {
+      return c.json({ error: "Send the work as multipart/form-data" }, 415);
+    }
+    const body = await c.req.parseBody();
+    const stage = String(body["stage"] ?? "");
+    if (!(WORK_STAGES as readonly string[]).includes(stage)) return c.json({ error: "Unknown stage" }, 400);
+    const stepText = String(body["step"] ?? "").trim();
+    const step = stage === "solve" ? Number(stepText) : null;
+    if (stage === "solve" && !(Number.isInteger(step) && step! >= 0 && step! < w.detail.real.length)) {
+      return c.json({ error: "Say which step this work is for" }, 400);
+    }
+    const text = String(body["text"] ?? "").trim();
+    if (text.length > 20000) return c.json({ error: "That's too long. Keep typed work under 20,000 characters." }, 400);
+    const photo = body["photo"] instanceof File && body["photo"].size > 0 ? body["photo"] : null;
+    if (photo && !PHOTO_TYPES.has(photo.type)) {
+      return c.json({ error: "Upload the photo as a JPEG, PNG or WebP. (iPhone HEIC photos need converting to JPEG.)" }, 415);
+    }
+    if (photo && photo.size > MAX_PHOTO_BYTES) return c.json({ error: "The photo is larger than 4 MB" }, 413);
+    if (!text && !photo) return c.json({ error: "Type your work or add a photo of it" }, 400);
+
+    const responseId = crypto.randomUUID();
+    const photoKey = photo ? `${userPrefix(w.user.id)}attempts/${w.attempt.id}/${responseId}` : null;
+    if (photo) await storage.put(photoKey!, photo);
+
+    const q = w.detail.question;
+    let result: { verdict: schema.StageResponse["verdict"]; feedback: string };
+    if (stage === "check" && q.answerKind !== "none" && text) {
+      // Automata and regexes are checked exactly by code.
+      const check = checkAnswer(q.answerKind as AnswerKind, q.answerKey, text);
+      result = {
+        verdict: check.result === "equivalent" ? "correct" : check.result === "different" ? "incorrect" : "unchecked",
+        feedback: describeCheck(check),
+      };
+    } else {
+      result = await aiFeedback(async (t) =>
+        t.checkWork({
+          courseName: w.detail.courseName,
+          prompt: q.prompt,
+          solution: w.detail.real.map((s) => ({ outline: s.outline, work: s.work })),
+          stage: stage as WorkStage,
+          step,
+          goal: w.attempt.goalNote,
+          givens: w.attempt.givensNote,
+          text,
+          photo: photo ? { bytes: new Uint8Array(await photo.arrayBuffer()), contentType: photo.type } : null,
+        }),
+      );
+    }
+    try {
+      const response = await saveResponse({
+        id: responseId,
+        attemptId: w.attempt.id,
+        stage: stage as WorkStage,
+        stepPosition: step,
+        kind: "submit",
+        text,
+        photoKey,
+        ...result,
+      });
+      return c.json({ response });
+    } catch (err) {
+      if (photoKey) await storage.delete(photoKey).catch(() => {});
+      throw err;
+    }
+  });
+
+  // A hint for the current stage or step, more direct each time it's asked.
+  app.post("/attempts/:id/hint", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    if (!tutor) return c.json({ error: "The AI tutor isn't set up on this server, so hints are off." }, 503);
+    const input = await readJson(
+      c,
+      z.object({
+        stage: z.enum(["unpack", "outline", "setup", "solve", "check"]),
+        step: z.number().int().min(0).nullish(),
+      }),
+    );
+    if (!input.ok) return input.response;
+    const { stage } = input.data;
+    const step = stage === "solve" ? (input.data.step ?? null) : null;
+    if (stage === "solve" && (step === null || step >= w.detail.real.length)) {
+      return c.json({ error: "Say which step you'd like a hint for" }, 400);
+    }
+    const sameSpot = and(
+      eq(stageResponses.attemptId, w.attempt.id),
+      eq(stageResponses.stage, stage),
+      step === null ? isNull(stageResponses.stepPosition) : eq(stageResponses.stepPosition, step),
+    );
+    const earlier = await db.select().from(stageResponses).where(sameSpot).orderBy(desc(stageResponses.createdAt));
+    const level = earlier.filter((r) => r.kind === "hint").length + 1;
+    if (level > MAX_HINTS) {
+      return c.json(
+        { error: "That's every hint for this step. Try a smaller problem on it, or move on and come back." },
+        409,
+      );
+    }
+    let hint: string;
+    try {
+      hint = await tutor.hint({
+        courseName: w.detail.courseName,
+        prompt: w.detail.question.prompt,
+        solution: w.detail.real.map((s) => ({ outline: s.outline, work: s.work })),
+        stage,
+        step,
+        level,
+        goal: w.attempt.goalNote,
+        givens: w.attempt.givensNote,
+        lastTry: earlier.find((r) => r.kind === "submit")?.text ?? "",
+      });
+    } catch (err) {
+      if (err instanceof TutorError) return c.json({ error: err.message }, 502);
+      throw err;
+    }
+    const response = await saveResponse({
+      attemptId: w.attempt.id,
+      stage,
+      stepPosition: step,
+      kind: "hint",
+      feedback: hint,
+    });
+    return c.json({ response, hintsLeft: MAX_HINTS - level });
+  });
+
+  // Stuck on a step: practice a smaller problem for its skill, then come back.
+  // Uses a smaller question from the bank if there is one, else has the AI write one.
+  app.post("/attempts/:id/smaller", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    if (w.attempt.depth >= MAX_DEPTH) {
+      return c.json({ error: "You're already two problems deep. Finish this one, then go back up." }, 409);
+    }
+    const input = await readJson(c, z.object({ step: z.number().int().min(0) }));
+    if (!input.ok) return input.response;
+    const step = w.detail.real[input.data.step];
+    if (!step) return c.json({ error: "Unknown step" }, 400);
+    const skillIds = step.skills.map((s) => s.skillId);
+
+    // Skip this question and the ones above it in the loop.
+    const exclude = [w.attempt.questionId];
+    let parentId = w.attempt.parentAttemptId;
+    while (parentId) {
+      const [parent] = await db.select().from(attempts).where(eq(attempts.id, parentId));
+      if (!parent) break;
+      exclude.push(parent.questionId);
+      parentId = parent.parentAttemptId;
+    }
+
+    let questionId = skillIds.length && w.detail.courseId
+      ? await smallerFromBank(w.user.id, w.detail.courseId, skillIds, exclude, w.detail.real.length)
+      : null;
+    let generated = false;
+    if (!questionId) {
+      if (!tutor) {
+        return c.json({ error: "No smaller question in your bank uses this step's skill yet." }, 404);
+      }
+      try {
+        const problem = await tutor.smallerProblem({
+          courseName: w.detail.courseName,
+          prompt: w.detail.question.prompt,
+          step: { outline: step.outline, work: step.work },
+          skills: step.skills.map((s) => s.name),
+        });
+        if (!problem.steps.length) throw new TutorError("The AI couldn't write a smaller problem. Try again.");
+        questionId = await savePractice(w.detail.question, problem, skillIds);
+        generated = true;
+      } catch (err) {
+        if (err instanceof TutorError) return c.json({ error: err.message }, 502);
+        throw err;
+      }
+    }
+
+    const [child] = await db
+      .insert(attempts)
+      .values({
+        ownerId: w.user.id,
+        questionId,
+        parentAttemptId: w.attempt.id,
+        parentStep: input.data.step,
+        focusSkillId: skillIds[0] ?? null,
+        depth: w.attempt.depth + 1,
+      })
+      .returning();
+    return c.json({ ...(await view(child!)), generated }, 201);
+  });
+
+  /** The smallest practicable question in the course that uses one of these skills. */
+  async function smallerFromBank(userId: string, courseId: string, skillIds: string[], exclude: string[], maxSteps: number) {
+    const realSteps = sql<number>`(select count(*)::int from ${steps} where ${steps.questionId} = ${questions.id} and not ${steps.isDecoy})`;
+    const triedBefore = sql<number>`(select count(*)::int from ${attempts} where ${attempts.questionId} = ${questions.id})`;
+    const rows = await db
+      .select({ id: questions.id, realSteps, triedBefore })
+      .from(questions)
+      .innerJoin(documents, eq(documents.id, questions.documentId))
+      .where(
+        and(
+          eq(questions.ownerId, userId),
+          eq(documents.courseId, courseId),
+          notInArray(questions.id, exclude),
+          or(eq(questions.status, "reviewed"), eq(questions.origin, "practice")),
+          sql`exists (select 1 from ${steps} join ${stepSkills} on ${stepSkills.stepId} = ${steps.id}
+                      where ${steps.questionId} = ${questions.id} and not ${steps.isDecoy}
+                      and ${inArray(stepSkills.skillId, skillIds)})`,
+        ),
+      );
+    // Smaller means fewer steps. Prefer ones not tried yet, then the fewest steps.
+    const smaller = rows.filter((r) => r.realSteps > 0 && r.realSteps < maxSteps);
+    smaller.sort((a, b) => Number(a.triedBefore > 0) - Number(b.triedBefore > 0) || a.realSteps - b.realSteps);
+    return smaller[0]?.id ?? null;
+  }
+
+  /** Saves an AI-written practice problem next to the question it helps with. */
+  async function savePractice(
+    source: Question,
+    problem: { prompt: string; steps: { outline: string; work: string }[]; decoys: string[] },
+    skillIds: string[],
+  ) {
+    return db.transaction(async (tx) => {
+      const [{ last }] = (await tx
+        .select({ last: sql<number>`coalesce(max(${questions.position}), -1)::int` })
+        .from(questions)
+        .where(eq(questions.documentId, source.documentId))) as [{ last: number }];
+      const [question] = await tx
+        .insert(questions)
+        .values({
+          ownerId: source.ownerId,
+          documentId: source.documentId,
+          position: last + 1,
+          label: `${source.label} practice`.slice(0, 40),
+          prompt: problem.prompt,
+          topic: source.topic,
+          origin: "practice",
+          sourceQuestionId: source.id,
+        })
+        .returning();
+      const lines = [
+        ...problem.steps.map((s) => ({ ...s, isDecoy: false })),
+        ...problem.decoys.slice(0, 3).map((d) => ({ outline: d, work: "", isDecoy: true })),
+      ];
+      for (const [i, line] of lines.entries()) {
+        const [row] = await tx
+          .insert(steps)
+          .values({
+            questionId: question!.id,
+            position: i,
+            isDecoy: line.isDecoy,
+            outline: line.outline.slice(0, 500),
+            work: line.work,
+          })
+          .returning();
+        if (!line.isDecoy && skillIds.length) {
+          await tx.insert(stepSkills).values(skillIds.map((skillId) => ({ stepId: row!.id, skillId })));
+        }
+      }
+      return question!.id;
+    });
+  }
+
+  // Stage 5 done: how sure the student felt, then the attempt is finished.
+  app.post("/attempts/:id/finish", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    const input = await readJson(c, z.object({ confidence: z.number().int().min(1).max(4) }));
+    if (!input.ok) return input.response;
+    const [checked] = await db
+      .select({ id: stageResponses.id })
+      .from(stageResponses)
+      .where(
+        and(eq(stageResponses.attemptId, w.attempt.id), eq(stageResponses.stage, "check"), eq(stageResponses.kind, "submit")),
+      )
+      .limit(1);
+    if (!checked) return c.json({ error: "Check your answer against the goal first." }, 409);
+    const [updated] = await db
+      .update(attempts)
+      .set({ stage: "done", confidence: input.data.confidence, finishedAt: new Date(), updatedAt: new Date() })
+      .where(eq(attempts.id, w.attempt.id))
+      .returning();
+    return c.json(await view(updated!));
+  });
+}
+
+/**
+ * Grades an outline order. Feedback gets more specific with each try:
+ * first only counts, then which lines are in place, then which lines don't belong.
+ */
+export function gradeOutline(stepIds: string[], realIds: string[], decoyIds: Set<string>, attempt: number) {
+  const correct = stepIds.length === realIds.length && stepIds.every((id, i) => id === realIds[i]);
+  if (correct) {
+    return {
+      correct,
+      verdict: "correct" as const,
+      feedback: "That's the right order.",
+      marks: stepIds.map(() => "right" as const),
+    };
+  }
+  const inPlace = stepIds.filter((id, i) => id === realIds[i]).length;
+  const extra = stepIds.filter((id) => decoyIds.has(id)).length;
+  const missing = realIds.filter((id) => !stepIds.includes(id)).length;
+  const parts = [`${inPlace} of ${realIds.length} steps ${inPlace === 1 ? "is" : "are"} in the right place.`];
+  if (extra) parts.push(`${extra === 1 ? "One line you used doesn't" : `${extra} lines you used don't`} belong in this solution.`);
+  if (missing) parts.push(`${missing === 1 ? "One step is" : `${missing} steps are`} missing.`);
+  if (attempt === 2) parts.push("Lines in the right place are now marked.");
+  if (attempt >= 3) parts.push("Lines that don't belong are now marked too.");
+  const marks =
+    attempt < 2
+      ? null
+      : stepIds.map((id, i) => (id === realIds[i] ? "right" : attempt >= 3 && decoyIds.has(id) ? "extra" : "wrong"));
+  return { correct, verdict: inPlace > 0 ? ("partly" as const) : ("incorrect" as const), feedback: parts.join(" "), marks };
+}
+
+/** Shuffles lines the same way every time for one attempt, never leaving the answer in order. */
+function shuffle<T extends { id: string }>(items: T[], seed: string, answer: string[]) {
+  const hash = (s: string) => {
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    return h >>> 0;
+  };
+  const out = [...items].sort((a, b) => hash(seed + a.id) - hash(seed + b.id));
+  const realOrder = out.filter((x) => answer.includes(x.id)).map((x) => x.id);
+  if (answer.length > 1 && realOrder.every((id, i) => id === answer[i])) out.push(out.shift()!);
+  return out;
+}
+
+/** Storage keys of photos under these attempts or questions, collected before the rows are deleted. */
+export async function photoKeys(db: Db, where: { attemptIds?: string[]; questionIds?: string[] }) {
+  const attemptIds = new Set(where.attemptIds ?? []);
+  if (where.questionIds?.length) {
+    const rows = await db.select({ id: attempts.id }).from(attempts).where(inArray(attempts.questionId, where.questionIds));
+    rows.forEach((r) => attemptIds.add(r.id));
+  }
+  // Smaller-problem attempts are deleted with their parent, two levels at most.
+  let frontier = [...attemptIds];
+  for (let i = 0; i < MAX_DEPTH && frontier.length; i++) {
+    const rows = await db.select({ id: attempts.id }).from(attempts).where(inArray(attempts.parentAttemptId, frontier));
+    frontier = rows.map((r) => r.id).filter((id) => !attemptIds.has(id));
+    frontier.forEach((id) => attemptIds.add(id));
+  }
+  if (!attemptIds.size) return [];
+  const rows = await db
+    .select({ key: stageResponses.photoKey })
+    .from(stageResponses)
+    .where(and(inArray(stageResponses.attemptId, [...attemptIds]), sql`${stageResponses.photoKey} is not null`));
+  return rows.map((r) => r.key!);
+}
+
+export async function deletePhotos(storage: FileStorage, keys: string[]) {
+  await Promise.all(keys.map((k) => storage.delete(k).catch(() => {})));
+}

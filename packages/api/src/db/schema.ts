@@ -1,4 +1,5 @@
 import {
+  type AnyPgColumn,
   boolean,
   index,
   integer,
@@ -13,7 +14,8 @@ import {
 } from "drizzle-orm/pg-core";
 
 // Milestone 1: users and documents. Milestone 2: the question bank (courses,
-// skills, questions, steps). Attempts and mastery arrive with milestones 3-4.
+// skills, questions, steps). Milestone 3: practice attempts and what the
+// student did at each stage. Mastery arrives with milestone 4.
 // For now every course belongs to one student and is private to them.
 
 // One row per student. Name and email stay with the sign-in provider (Clerk);
@@ -111,6 +113,13 @@ export const skillPrerequisites = pgTable(
 
 export const questionStatus = pgEnum("question_status", ["draft", "reviewed"]);
 
+// Where a question came from: an uploaded exam, or written by the AI as a
+// smaller practice problem for one skill (the smaller-problem loop).
+export const questionOrigin = pgEnum("question_origin", ["exam", "practice"]);
+
+// Answers that code can check exactly, with no AI.
+export const answerKind = pgEnum("answer_kind", ["none", "dfa", "nfa", "regex"]);
+
 // One question from an uploaded document. Drafts come from the AI; the
 // student reviews and corrects them before they count as part of the bank.
 export const questions = pgTable(
@@ -131,6 +140,14 @@ export const questions = pgTable(
     points: real("points"),
     topic: text("topic"),
     status: questionStatus("status").notNull().default("draft"),
+    origin: questionOrigin("origin").notNull().default("exam"),
+    // For a practice question: the question whose step it helps with.
+    sourceQuestionId: uuid("source_question_id").references((): AnyPgColumn => questions.id, {
+      onDelete: "set null",
+    }),
+    // An exact answer key in the text format of src/automata.ts, when there is one.
+    answerKind: answerKind("answer_kind").notNull().default("none"),
+    answerKey: text("answer_key").notNull().default(""),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -173,9 +190,77 @@ export const stepSkills = pgTable(
   (t) => [primaryKey({ columns: [t.stepId, t.skillId] }), index("step_skills_skill_idx").on(t.skillId)],
 );
 
+// The five solving stages, then done.
+export const attemptStage = pgEnum("attempt_stage", ["unpack", "outline", "setup", "solve", "check", "done"]);
+
+// One try at a question. A smaller problem tried while stuck is an attempt
+// whose parent is the attempt it came from (at most two levels deep).
+export const attempts = pgTable(
+  "attempts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    questionId: uuid("question_id")
+      .notNull()
+      .references(() => questions.id, { onDelete: "cascade" }),
+    parentAttemptId: uuid("parent_attempt_id").references((): AnyPgColumn => attempts.id, { onDelete: "cascade" }),
+    // In the parent attempt: which solution step (counting real steps from 0) was hard.
+    parentStep: integer("parent_step"),
+    // The skill the smaller problem practices.
+    focusSkillId: uuid("focus_skill_id").references(() => skills.id, { onDelete: "set null" }),
+    depth: integer("depth").notNull().default(0),
+    stage: attemptStage("stage").notNull().default("unpack"),
+    // Stage 1 notes, pinned at the side for the rest of the question.
+    goalNote: text("goal_note").notNull().default(""),
+    givensNote: text("givens_note").notNull().default(""),
+    // Stage 2: the outline was put in order, or the student chose to see it.
+    outlineDone: boolean("outline_done").notNull().default(false),
+    outlineRevealed: boolean("outline_revealed").notNull().default(false),
+    // How sure the student felt at the end, 1 (guessing) to 4 (certain).
+    confidence: integer("confidence"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [
+    index("attempts_owner_question_idx").on(t.ownerId, t.questionId),
+    index("attempts_parent_idx").on(t.parentAttemptId),
+  ],
+);
+
+export const verdict = pgEnum("verdict", ["correct", "partly", "incorrect", "unchecked"]);
+
+// What the student did at a stage, and the feedback they got: typed notes, an
+// outline order, typed or photographed work, a hint they asked for.
+export const stageResponses = pgTable(
+  "stage_responses",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    attemptId: uuid("attempt_id")
+      .notNull()
+      .references(() => attempts.id, { onDelete: "cascade" }),
+    stage: attemptStage("stage").notNull(),
+    // Which solution step, counting real (not decoy) steps from 0. Null for whole-question stages.
+    stepPosition: integer("step_position"),
+    // submit: the student's work. hint: a hint they asked for. reveal: they chose to see the outline.
+    kind: text("kind").notNull(),
+    text: text("text").notNull().default(""),
+    // A photo of handwritten work, in S3. Built from IDs only.
+    photoKey: text("photo_key"),
+    verdict: verdict("verdict").notNull().default("unchecked"),
+    feedback: text("feedback").notNull().default(""),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("stage_responses_attempt_idx").on(t.attemptId, t.createdAt)],
+);
+
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Course = typeof courses.$inferSelect;
 export type Skill = typeof skills.$inferSelect;
 export type Question = typeof questions.$inferSelect;
 export type Step = typeof steps.$inferSelect;
+export type Attempt = typeof attempts.$inferSelect;
+export type StageResponse = typeof stageResponses.$inferSelect;

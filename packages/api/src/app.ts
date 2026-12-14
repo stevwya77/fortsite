@@ -1,11 +1,15 @@
 import { and, asc, desc, eq, inArray, lt, ne, or, sql } from "drizzle-orm";
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthProvider } from "./auth";
 import { schema, type Db } from "./db";
 import { EXTRACTABLE_TYPES, ExtractionError, type ExtractedExam, type QuestionExtractor } from "./extract";
+import { answerKeyError, type AnswerKind } from "./automata";
+import { readJson, UUID, type Env } from "./http";
+import { deletePhotos, photoKeys, practiceRoutes } from "./practice";
 import { STARTER_GRAPHS } from "./starter-skills";
 import type { FileStorage } from "./storage";
+import type { Tutor } from "./tutor";
 
 const { users, documents, documentKind, courses, skills, skillPrerequisites, questions, steps, stepSkills } =
   schema;
@@ -23,8 +27,6 @@ export const ALLOWED_TYPES = new Set([
   "image/heic",
 ]);
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
 /** An extraction still "running" after this long is treated as crashed and can be restarted. */
 export const EXTRACTION_STALE_MS = 12 * 60 * 1000;
 
@@ -34,11 +36,11 @@ export type AppDeps = {
   auth: AuthProvider;
   /** The AI that splits exams into questions. Null when no API key is set. */
   extractor?: QuestionExtractor | null;
+  /** The AI that checks practice work and gives hints. Null when no API key is set. */
+  tutor?: Tutor | null;
 };
 
-type Env = { Variables: { authUserId: string } };
-
-export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
+export function createApp({ db, storage, auth, extractor = null, tutor = null }: AppDeps) {
   const app = new Hono<Env>();
 
   // The only route that works without signing in.
@@ -181,8 +183,11 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
   app.delete("/documents/:id", async (c) => {
     const doc = await ownedDocument(c.get("authUserId"), c.req.param("id"));
     if (!doc) return c.json({ error: "Not found" }, 404);
+    const docQuestions = await db.select({ id: questions.id }).from(questions).where(eq(questions.documentId, doc.id));
+    const photos = await photoKeys(db, { questionIds: docQuestions.map((q) => q.id) });
     await storage.delete(doc.fileKey);
     await db.delete(documents).where(eq(documents.id, doc.id));
+    await deletePhotos(storage, photos);
     return c.json({ deleted: true });
   });
 
@@ -456,8 +461,9 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
         existingSkills,
       });
       const done = await saveExtraction(doc, course.id, result);
+      if (done) await deletePhotos(storage, done.photos);
       if (!done) return c.json({ error: "This document was deleted while it was being split" }, 404);
-      return c.json({ document: publicDocument(done) });
+      return c.json({ document: publicDocument(done.document) });
     } catch (err) {
       const message =
         err instanceof ExtractionError ? err.message : "Something went wrong while splitting this document";
@@ -487,12 +493,16 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
         .for("update");
       if (!stillThere) return null;
 
-      await tx.delete(questions).where(and(eq(questions.documentId, doc.id), eq(questions.status, "draft")));
+      // AI-written practice problems stay; they aren't from this file's text.
+      const replaced = and(eq(questions.documentId, doc.id), eq(questions.status, "draft"), eq(questions.origin, "exam"));
+      const drafts = await tx.select({ id: questions.id }).from(questions).where(replaced);
+      const photos = await photoKeys(tx, { questionIds: drafts.map((q) => q.id) });
+      await tx.delete(questions).where(replaced);
       const reviewed = await tx
-        .select({ label: questions.label, position: questions.position })
+        .select({ label: questions.label, position: questions.position, origin: questions.origin })
         .from(questions)
         .where(eq(questions.documentId, doc.id));
-      const reviewedLabels = new Set(reviewed.map((q) => normalize(q.label)));
+      const reviewedLabels = new Set(reviewed.filter((q) => q.origin === "exam").map((q) => normalize(q.label)));
       let position = reviewed.reduce((max, q) => Math.max(max, q.position), -1) + 1;
 
       // Skills by lowercase name, creating any the AI proposed.
@@ -541,6 +551,7 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
             prompt: q.prompt,
             points: q.points,
             topic: q.topic?.trim() || null,
+            ...exactAnswer(q.exactAnswer),
           })
           .returning();
         const lines = [
@@ -565,7 +576,7 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
         .set({ extractionStatus: "done" })
         .where(eq(documents.id, doc.id))
         .returning();
-      return done ?? null;
+      return done ? { document: done, photos } : null;
     });
   }
 
@@ -674,10 +685,19 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
       if (found.length !== tagIds.length) return c.json({ error: "Skills must belong to this question's course" }, 400);
     }
 
+    const kind = input.data.answerKind ?? question.answerKind;
+    const key = input.data.answerKey ?? question.answerKey;
+    if (kind !== "none") {
+      const problem = answerKeyError(kind as AnswerKind, key);
+      if (problem) return c.json({ error: `The exact answer key can't be read: ${problem}` }, 400);
+    }
+
     await db.transaction(async (tx) => {
       await tx
         .update(questions)
         .set({
+          answerKind: kind,
+          answerKey: kind === "none" ? "" : key,
           label: input.data.label.trim(),
           prompt: input.data.prompt,
           points: input.data.points ?? null,
@@ -705,9 +725,13 @@ export function createApp({ db, storage, auth, extractor = null }: AppDeps) {
     const user = await currentUser(c.get("authUserId"));
     const question = await ownedQuestion(user.id, c.req.param("id"));
     if (!question) return c.json({ error: "Not found" }, 404);
+    const photos = await photoKeys(db, { questionIds: [question.id] });
     await db.delete(questions).where(eq(questions.id, question.id));
+    await deletePhotos(storage, photos);
     return c.json({ deleted: true });
   });
+
+  practiceRoutes(app, { db, storage, tutor, currentUser, userPrefix });
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {
@@ -760,6 +784,10 @@ function publicQuestion(q: schema.Question) {
     points: q.points,
     topic: q.topic,
     status: q.status,
+    origin: q.origin,
+    sourceQuestionId: q.sourceQuestionId,
+    answerKind: q.answerKind,
+    answerKey: q.answerKey,
     updatedAt: q.updatedAt,
   };
 }
@@ -781,6 +809,12 @@ export function describeError(err: unknown): string {
     return `database error ${cause?.code ?? ""}: ${cause?.message ?? "query failed"} ${where}`.trim();
   }
   return `${err.name}: ${err.message} ${where}`.trim();
+}
+
+/** The AI's exact answer, kept only if code can read it. */
+function exactAnswer(answer: ExtractedExam["questions"][number]["exactAnswer"]) {
+  if (!answer || answer.kind === "none" || !answer.key.trim()) return {};
+  return answerKeyError(answer.kind, answer.key) ? {} : { answerKind: answer.kind, answerKey: answer.key.trim() };
 }
 
 const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
@@ -818,6 +852,8 @@ const QuestionInput = z.object({
   points: z.number().min(0).max(1000).nullish(),
   topic: z.string().max(120).nullish(),
   status: z.enum(["draft", "reviewed"]),
+  answerKind: z.enum(["none", "dfa", "nfa", "regex"]).optional(),
+  answerKey: z.string().max(10000).optional(),
   steps: z
     .array(
       z.object({
@@ -829,18 +865,3 @@ const QuestionInput = z.object({
     )
     .max(40),
 });
-
-/** Parses and validates a JSON body, or returns a 400 response to send instead. */
-async function readJson<T extends z.ZodType>(
-  c: Context,
-  schema: T,
-): Promise<{ ok: true; data: z.infer<T> } | { ok: false; response: Response }> {
-  const raw = await c.req.json().catch(() => undefined);
-  const parsed = schema.safeParse(raw);
-  if (!parsed.success) {
-    const issue = parsed.error.issues[0];
-    const where = issue?.path.length ? `${issue.path.join(".")}: ` : "";
-    return { ok: false, response: c.json({ error: `Invalid request. ${where}${issue?.message ?? ""}`.trim() }, 400) };
-  }
-  return { ok: true, data: parsed.data };
-}

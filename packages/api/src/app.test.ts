@@ -42,6 +42,18 @@ describe("sign-in check", () => {
     ["GET", "/questions/00000000-0000-0000-0000-000000000000"],
     ["PUT", "/questions/00000000-0000-0000-0000-000000000000"],
     ["DELETE", "/questions/00000000-0000-0000-0000-000000000000"],
+    ["POST", "/questions/00000000-0000-0000-0000-000000000000/attempts"],
+    ["GET", "/questions/00000000-0000-0000-0000-000000000000/attempts"],
+    ["GET", "/attempts/00000000-0000-0000-0000-000000000000"],
+    ["DELETE", "/attempts/00000000-0000-0000-0000-000000000000"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/unpack"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/stage"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/outline"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/outline/reveal"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/work"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/hint"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/smaller"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/finish"],
     ["GET", "/anything-else"],
   ] as const) {
     test(`${method} ${path} needs a valid token`, async () => {

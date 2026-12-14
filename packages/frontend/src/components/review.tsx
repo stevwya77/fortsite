@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { inputClass, textareaClass } from '@/components/form'
 import { InlineText, RichText } from '@/components/rich-text'
+import { ANSWER_FORMATS } from '@/lib/answers'
 import { json, useApi, type Question, type Skill, type Step, type StudyDocument } from '@/lib/api'
 
 /** Review the questions the AI pulled out of one document, fixing anything it got wrong. */
@@ -109,6 +110,8 @@ function QuestionCard({
           points: q.points,
           topic: q.topic,
           status,
+          answerKind: q.answerKind,
+          answerKey: q.answerKey,
           steps: q.steps.map(({ outline, work, isDecoy, skillIds }) => ({ outline, work, isDecoy, skillIds })),
         }),
       )
@@ -147,7 +150,13 @@ function QuestionCard({
             )}
           </h3>
           <p className="text-xs text-muted-foreground">
-            {question.topic ?? 'No topic'} · {question.status === 'reviewed' ? 'Reviewed' : 'Draft from the AI'}
+            {question.topic ?? 'No topic'} ·{' '}
+            {question.origin === 'practice'
+              ? 'Practice problem the AI wrote'
+              : question.status === 'reviewed'
+                ? 'Reviewed'
+                : 'Draft from the AI'}
+            {question.answerKind !== 'none' && ` · ${ANSWER_KINDS[question.answerKind]} answer checked exactly`}
           </p>
         </div>
         {!editing && (
@@ -192,6 +201,12 @@ function QuestionCard({
                 </li>
               ))}
           </ol>
+          {question.answerKind !== 'none' && (
+            <details className="text-sm">
+              <summary className="cursor-pointer font-medium">Exact answer key ({ANSWER_KINDS[question.answerKind]})</summary>
+              <pre className="mt-1 overflow-x-auto rounded-md bg-muted/50 p-2 text-xs">{question.answerKey}</pre>
+            </details>
+          )}
           {question.steps.some((s) => s.isDecoy) && (
             <div className="text-sm">
               <p className="font-medium">Decoy lines</p>
@@ -338,6 +353,8 @@ function QuestionEditor({
         <RichText text={draft.prompt} />
       </div>
 
+      <AnswerKeyEditor draft={draft} setDraft={setDraft} />
+
       <div className="flex flex-col gap-3">
         <p className="text-sm font-medium">Steps, in order, and decoy lines</p>
         {newSkillError && <p className="text-sm text-destructive">{newSkillError}</p>}
@@ -418,6 +435,45 @@ function QuestionEditor({
           </Button>
         </div>
       </div>
+    </div>
+  )
+}
+
+const ANSWER_KINDS = { none: 'None', dfa: 'DFA', nfa: 'NFA', regex: 'Regex' } as const
+
+/** The answer key that code checks exactly, for questions whose answer is a DFA, NFA or regex. */
+function AnswerKeyEditor({ draft, setDraft }: { draft: Question; setDraft: (q: Question) => void }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-md border p-3">
+      <label className="flex flex-col gap-1 text-sm">
+        Exact answer check
+        <select
+          className={inputClass}
+          value={draft.answerKind}
+          onChange={(e) => setDraft({ ...draft, answerKind: e.target.value as Question['answerKind'] })}
+        >
+          <option value="none">None: the AI checks the answer</option>
+          <option value="dfa">DFA: checked exactly by code</option>
+          <option value="nfa">NFA: checked exactly by code</option>
+          <option value="regex">Regex: checked exactly by code</option>
+        </select>
+      </label>
+      {draft.answerKind !== 'none' && (
+        <>
+          <textarea
+            className={`${textareaClass} font-mono`}
+            rows={6}
+            value={draft.answerKey}
+            placeholder={draft.answerKind === 'regex' ? ANSWER_FORMATS.regex : ANSWER_FORMATS.automaton}
+            onChange={(e) => setDraft({ ...draft, answerKey: e.target.value })}
+          />
+          <p className="text-xs text-muted-foreground">
+            {draft.answerKind === 'regex'
+              ? 'First line: the alphabet. Second line: the regex, with ∪ or | for union, * + ? after a part, ε, Ø, and Σ for any symbol.'
+              : 'One fact per line: alphabet, start state, accepting states, then one move per line like "q0 a -> q1".'}
+          </p>
+        </>
+      )}
     </div>
   )
 }
