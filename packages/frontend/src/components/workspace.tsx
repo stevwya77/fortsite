@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
-import { DeleteAccount } from '@/components/delete-account'
 import { Documents } from '@/components/documents'
 import { Practice } from '@/components/practice'
 import { inputClass } from '@/components/form'
@@ -70,7 +69,6 @@ export function Workspace() {
     return (
       <main className="flex flex-col gap-8">
         <NewCourse starters={starters} onCreated={(c) => (setCourseId(c.id), loadCourses())} first />
-        <DeleteAccount />
       </main>
     )
   }
@@ -153,8 +151,6 @@ export function Workspace() {
         />
       )}
       {view.name === 'skills' && <Skills course={course} skills={skills} onChanged={loadSkills} />}
-
-      <DeleteAccount />
     </main>
   )
 }

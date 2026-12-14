@@ -1,20 +1,26 @@
 import { useClerk } from '@clerk/react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
+import { inputClass } from '@/components/form'
 import { useApi } from '@/lib/api'
 
-/** Deletes every file and record the app holds for this student, then the account. */
+const CONFIRM_WORD = 'DELETE'
+
+/**
+ * Deletes every file and record the app holds for this student, then the account.
+ * Lives on the Settings page only. Two deliberate steps: open the panel, then type
+ * DELETE before the final button turns on.
+ */
 export function DeleteAccount() {
   const api = useApi()
   const { signOut } = useClerk()
+  const [open, setOpen] = useState(false)
+  const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function deleteEverything() {
-    const answer = window.prompt(
-      'This deletes all your uploaded files, your study data and your account. It cannot be undone.\n\nType DELETE to confirm.',
-    )
-    if (answer !== 'DELETE') return
+    if (typed !== CONFIRM_WORD) return
     setBusy(true)
     setError(null)
     try {
@@ -26,16 +32,59 @@ export function DeleteAccount() {
     }
   }
 
+  function cancel() {
+    setOpen(false)
+    setTyped('')
+    setError(null)
+  }
+
   return (
-    <section className="flex flex-col gap-2 rounded-lg border border-destructive/30 p-4">
-      <h2 className="font-heading text-lg font-semibold">Delete my data</h2>
-      <p className="text-sm text-muted-foreground">
-        Removes all your files, study data and your account.
-      </p>
-      {error && <p className="text-sm text-destructive">{error}</p>}
-      <Button variant="destructive" onClick={deleteEverything} disabled={busy} className="self-start">
-        {busy ? 'Deleting…' : 'Delete everything'}
-      </Button>
+    <section className="flex flex-col gap-3 rounded-lg border border-destructive/30 p-4">
+      <div className="flex flex-col gap-1">
+        <h2 className="font-heading text-lg font-semibold">Delete my data</h2>
+        <p className="text-sm text-muted-foreground">
+          Permanently removes your account and everything in it: uploaded files, courses, questions, skills,
+          practice history and photos of your work. This cannot be undone.
+        </p>
+      </div>
+
+      {!open ? (
+        <Button variant="outline" onClick={() => setOpen(true)} className="self-start text-destructive">
+          Delete my data…
+        </Button>
+      ) : (
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault()
+            deleteEverything()
+          }}
+        >
+          <label className="flex flex-col gap-1 text-sm">
+            Type {CONFIRM_WORD} to confirm
+            <input
+              value={typed}
+              onChange={(e) => setTyped(e.target.value)}
+              autoComplete="off"
+              autoFocus
+              className={`${inputClass} max-w-48`}
+              aria-describedby="delete-warning"
+            />
+          </label>
+          <p id="delete-warning" className="text-sm text-destructive">
+            You'll be signed out and your account will be gone.
+          </p>
+          {error && <p className="text-sm text-destructive">{error}</p>}
+          <div className="flex gap-2">
+            <Button type="submit" variant="destructive" disabled={busy || typed !== CONFIRM_WORD}>
+              {busy ? 'Deleting…' : 'Delete everything'}
+            </Button>
+            <Button type="button" variant="ghost" onClick={cancel} disabled={busy}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      )}
     </section>
   )
 }

@@ -2,6 +2,9 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: "Delete my data" lives on a Settings page
+**Why:** It sat at the bottom of every page, where it was easy to hit by accident and hard to find on purpose. People look for account deletion under settings, so there's now a Settings button in the header, and deleting takes two deliberate steps: open the panel, then type DELETE before the final button turns on. The browser's pop-up prompt was replaced with an in-page form, which is clearer and works the same on phones.
+
 ### 2026-12-14: One shared file talks to the AI
 **Why:** Splitting exams and the tutor each had their own copy of the Claude and Gemini code (sending files, error handling, reading the answer). Now `ai.ts` holds it once and each caller only writes its prompts and its messages for students. Switching models, or adding a cheaper one, is a change in one place. Also moved the API to Node 22, since Node 20 is past end of life.
 
