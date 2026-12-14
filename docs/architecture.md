@@ -9,14 +9,14 @@ flowchart LR
   API["API<br/>Hono on AWS Lambda"]
   DB[("Neon Postgres<br/>users, documents, question bank")]
   S3[("S3 bucket<br/>uploaded files")]
-  AI["Gemini (free) or Claude<br/>splits exams into questions"]
+  AI["Gemini (free) or Claude<br/>splits exams, checks work, gives hints"]
 
   Browser -- "sign in" --> Clerk
   Browser -- "requests + sign-in token" --> API
   API -- "checks token" --> Clerk
   API --> DB
   API --> S3
-  API -- "exam file + skill names" --> AI
+  API -- "exam file + skill names,<br/>question + solution + student's work" --> AI
   Browser -. "5-minute file link" .-> S3
 ```
 
@@ -31,7 +31,9 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `ClerkProvider` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
-| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/extract.ts` |
+| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/extract.ts`, `packages/api/src/tutor.ts` |
+| Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
+| Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
 Locally, the same API runs with an embedded Postgres (PGlite) and saves files to a folder, so only Clerk and the AI need the internet. The tests use the same embedded Postgres with fake sign-in, fake storage and a fake AI, so they need no network at all.
@@ -66,8 +68,20 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `PATCH /skills/:id` | Edits a skill |
 | `DELETE /skills/:id` | Deletes a skill and its tags |
 | `GET /questions/:id` | One question with its steps |
-| `PUT /questions/:id` | Saves a reviewed or corrected question and all its steps |
+| `PUT /questions/:id` | Saves a reviewed or corrected question and all its steps, and its exact answer key if it has one |
 | `DELETE /questions/:id` | Deletes one question |
+| `POST /questions/:id/attempts` | Starts practicing a question, or picks up the unfinished attempt (`fresh: true` always starts a new one) |
+| `GET /questions/:id/attempts` | Past attempts at one question |
+| `GET /attempts/:id` | One attempt: the question, the shuffled outline lines, the student's notes, work and feedback |
+| `DELETE /attempts/:id` | Deletes an attempt, its smaller problems and their photos |
+| `POST /attempts/:id/unpack` | Stage 1: saves the goal and givens (`goal`, `givens`) and checks them |
+| `POST /attempts/:id/stage` | Moves to another stage (`stage`) |
+| `POST /attempts/:id/outline` | Stage 2: checks an outline order (`stepIds`) |
+| `POST /attempts/:id/outline/reveal` | Stage 2: shows the outline, recorded as a big hint |
+| `POST /attempts/:id/work` | Stages 3 to 5: typed work and/or a photo (`stage`, `step`, `text`, `photo`, as form data), checked |
+| `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
+| `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
+| `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4) |
 
 Uploads are capped at 4 MB because Lambda limits request size. Larger files will need direct-to-S3 uploads later.
 
@@ -79,7 +93,25 @@ Uploads are capped at 4 MB because Lambda limits request size. Larger files will
 4. The API saves everything as **draft** questions and marks the upload `done` (or `failed`, with a message safe to show).
 5. The student reviews each question: **Looks right** marks it reviewed, **Edit** fixes the text, reorders steps, changes skill tags or decoys.
 
-Splitting again replaces the drafts but keeps reviewed questions. The request waits for the AI, which usually takes 1 to 3 minutes, so the Lambda timeout is 10 minutes. The browser doesn't wait on that request; it checks the upload's status every 5 seconds. If a run is still `running` after 12 minutes it's treated as crashed and can be restarted.
+If a question's answer is a DFA, NFA or regex, the AI also writes it as an exact answer key in a plain text format (see `automata.ts`), which the student can check and edit under Review.
+
+Splitting again replaces the drafts but keeps reviewed questions and AI-written practice problems. The request waits for the AI, which usually takes 1 to 3 minutes, so the Lambda timeout is 10 minutes. The browser doesn't wait on that request; it checks the upload's status every 5 seconds. If a run is still `running` after 12 minutes it's treated as crashed and can be restarted.
+
+## Solving a question
+
+A student practices a reviewed question from the bank. Each try is an **attempt**, and it moves through five stages. Everything the student does at a stage, and the feedback they get, is saved as a **stage response**.
+
+1. **Unpack.** The student types the goal and the givens. The AI checks that the goal is right and nothing given is missing. Both notes stay pinned at the side from then on.
+2. **Outline.** The real outline lines and the decoys are shuffled into a bank. The student taps lines into their outline and drags them into order. Code checks the order, no AI: the first wrong try says how many lines are in place, the second marks which ones, the third also marks lines that don't belong. The student can choose to see the outline instead, which is recorded.
+3. **Set up.** The student writes out the givens placed into the plan (or for a proof, the assumptions and definitions), typed or as a photo. The AI checks it.
+4. **Solve.** One card per outline step. The student sends each step's work, typed or as a photo of handwriting, and the AI checks that step.
+5. **Check.** The student writes the final answer and how it meets the goal. DFA, NFA and regex answers are checked exactly by code, which reports the shortest string the answer gets wrong. Other answers are checked by the AI. The student then rates their confidence and finishes.
+
+**Hints:** up to three per stage or step, each more direct (a guiding question, then the idea it relies on, then the move in words), never the work itself.
+
+**Smaller problems:** on any solve step the student can branch into a smaller problem for that step's skill. The API picks the smallest reviewed question in the bank that uses the skill and has fewer steps, preferring ones not tried yet. If there's none, the AI writes one, saved in the bank as a practice problem. The smaller problem runs through the same five stages as a child attempt, and the original keeps its notes and work. Branching stops two levels deep.
+
+**What the AI gets and never gives:** to check or hint, the AI gets the question, the stored solution, the student's notes and the work (with the photo, if any). It's told to judge the student's work on its own merits, to point at where a problem is without fixing it, and never to repeat the solution. The browser never receives the solution's work: an attempt only carries outline lines, and decoys aren't marked. If the AI fails or isn't set up, the work is still saved, marked "not checked".
 
 ## Data model
 
@@ -90,15 +122,17 @@ Splitting again replaces the drafts but keeps reviewed questions. The request wa
 | `documents` | Each upload: owner, course, kind (exam, practice exam, syllabus, rubric, other), title, year, file location, type, size, and AI split status |
 | `skills` | One small skill in a course: name, description, pyramid layer (1 is the foundation) and who added it (starter graph, AI or student) |
 | `skill_prerequisites` | "Skill A builds on skill B" pairs |
-| `questions` | One question from an upload: number, text (Markdown with LaTeX), points, topic, and draft or reviewed |
+| `questions` | One question from an upload, or a practice problem the AI wrote: number, text (Markdown with LaTeX), points, topic, draft or reviewed, and an exact answer key for DFA, NFA and regex answers |
 | `steps` | One line of a question's solution, in order: outline line and full work. Decoy lines are steps marked `is_decoy`. |
 | `step_skills` | Which skills each step uses |
+| `attempts` | One try at a question by one student: stage, goal and givens notes, whether the outline is done (or was shown), confidence, and the parent attempt for a smaller problem |
+| `stage_responses` | What the student did at a stage (typed work, an outline order, a photo, a hint asked for) and the verdict and feedback |
 
 For now every course belongs to one student, so the question bank is private like everything else. New courses can start from a starter skill graph (CS103's has 26 skills in 6 layers, from its public topic list) that the AI and the student then grow.
 
-Files are stored in S3 under `users/<user id>/documents/<document id>`. The original file name is never part of the path. Deleting a user deletes their courses, skills, documents and questions (database cascade) and their whole S3 folder.
+Files are stored in S3 under `users/<user id>/documents/<document id>`, and photos of work under `users/<user id>/attempts/<attempt id>/<response id>`. The original file name is never part of the path. Deleting a user deletes their courses, skills, documents, questions and attempts (database cascade) and their whole S3 folder. Deleting an attempt, a question or a document also deletes the photos of work that belong to it.
 
-Still to come: per-student data (attempts, stage-by-stage responses, skill mastery, review schedule), syllabus weeks and exam weights. Each table arrives with the milestone that uses it.
+Still to come: skill mastery, the review schedule, syllabus weeks and exam weights. Each table arrives with the milestone that uses it.
 
 ### Changing the schema
 
@@ -110,7 +144,7 @@ Still to come: per-student data (attempts, stage-by-stage responses, skill maste
 
 1. **Foundations** (done): sign-in, database, every route checks who is asking.
 2. **Question bank** (done): AI splits uploaded exams into questions, solution steps and skills, which you review.
-3. **Solving flow:** five stages per question (unpack, outline, set up, solve, check), with step-level feedback and hints.
+3. **Solving flow** (done): five stages per question (unpack, outline, set up, solve, check), with step-level feedback, hints, exact automata checks and smaller problems.
 4. **Mastery and reviews:** per-skill mastery, spaced review scheduling, the progress pyramid.
 5. **Modes:** cram mode (ranked by exam weight) and study-along mode (from a syllabus).
 6. **Engagement:** exam readiness estimate, "crack repaired" moments, reminders without penalties.

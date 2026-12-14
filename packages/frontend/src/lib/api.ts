@@ -51,8 +51,69 @@ export type Question = {
   points: number | null
   topic: string | null
   status: 'draft' | 'reviewed'
+  /** exam: split from an upload. practice: a smaller problem the AI wrote. */
+  origin: 'exam' | 'practice'
+  sourceQuestionId: string | null
+  answerKind: AnswerKind
+  answerKey: string
   updatedAt: string
   steps: Step[]
+}
+
+/** Answers code can check exactly. */
+export type AnswerKind = 'none' | 'dfa' | 'nfa' | 'regex'
+
+export type Stage = 'unpack' | 'outline' | 'setup' | 'solve' | 'check' | 'done'
+export type Verdict = 'correct' | 'partly' | 'incorrect' | 'unchecked'
+
+/** One thing the student did at a stage, and the feedback on it. */
+export type StageResponse = {
+  id: string
+  stage: Stage
+  /** Which solution step (from 0), for the solve stage. */
+  step: number | null
+  kind: 'submit' | 'hint' | 'reveal'
+  text: string
+  /** A link to the photo of handwritten work, valid for 5 minutes. */
+  photoUrl: string | null
+  verdict: Verdict
+  feedback: string
+  createdAt: string
+}
+
+/** Everything the practice screen needs for one attempt. Never includes the solution's work. */
+export type AttemptView = {
+  attempt: {
+    id: string
+    stage: Stage
+    depth: number
+    parentAttemptId: string | null
+    parentStep: number | null
+    focusSkill: string | null
+    goalNote: string
+    givensNote: string
+    outlineDone: boolean
+    outlineRevealed: boolean
+    confidence: number | null
+    createdAt: string
+    finishedAt: string | null
+  }
+  question: {
+    id: string
+    label: string
+    prompt: string
+    points: number | null
+    topic: string | null
+    origin: 'exam' | 'practice'
+    status: 'draft' | 'reviewed'
+    answerKind: AnswerKind
+    stepCount: number
+  }
+  outlineBank: { id: string; outline: string }[]
+  outline: { outline: string; skills: { id: string; name: string }[] }[] | null
+  responses: StageResponse[]
+  children: { id: string; label: string; stage: Stage; parentStep: number | null; finishedAt: string | null }[]
+  tutorAvailable: boolean
 }
 
 /** Sends a JSON body. */

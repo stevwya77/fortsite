@@ -2,6 +2,22 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-14: The tutor checks work against the stored solution, never shows it
+**Why:** The learning research behind the app found that answer-giving AI lowered exam scores, while a tutor grounded in a checked solution was both accurate and helpful. So the AI gets the reviewed solution as a reference, is told to judge the student's own approach on its merits and point at the problem without fixing it, and the browser never receives the solution's work. Only reviewed questions (and the AI's own practice problems) can be practiced, so the reference has been checked by a person. The tutor uses the same AI as splitting (Gemini free now, Claude when its key is set), at lower effort, since a check should take seconds, not minutes.
+
+### 2026-12-14: Outline orders and automata answers are checked by code
+**Why:** An outline order is either right or not, so code checks it instantly and for free, and feedback gets more specific with each wrong try (counts, then which lines are in place, then which don't belong), as in Parsons problem research. DFAs, NFAs and regexes can be compared exactly: the checker turns both answers into automata and searches for the shortest string they disagree on. That's precise feedback no AI can match, costs nothing, and gives a counterexample to trace rather than the answer.
+
+### 2026-12-14: Smaller problems come from the bank first, then the AI
+**Options:** always have the AI write one; only use the bank; bank first, then the AI.
+**Why:** A real exam question that uses the same skill with fewer steps is reviewed and free to use. The bank is small at first, so when nothing fits the AI writes one, saved as a practice problem in the bank (marked as written by the AI) so it can be reviewed and reused. The loop stops two levels deep, as the concept doc says, so the student doesn't get lost.
+
+### 2026-12-14: Typed work or photos, checked one step at a time
+**Why:** CS103 work is mostly handwritten proofs and diagrams, so a photo is the natural input, and typing stays available for short steps and automata answers. Checking one step at a time is how the concept doc's "each step checked" works: feedback lands where the mistake is. Photos follow the upload limits (4 MB, JPEG, PNG or WebP), because they go through Lambda and the AI can't read HEIC.
+
+### 2026-12-14: Tap to add, drag to reorder, for the outline
+**Why:** Pure drag and drop between two lists is fiddly on a phone, which is where photos of work come from. Tapping a line moves it from the bank into the outline, and dnd-kit handles reordering by mouse, touch or keyboard, with arrow buttons as a fallback.
+
 ### 2026-12-13: Use Gemini's free tier until the app is worth paying for
 **Options:** Gemini 3.8 Flash free tier, Claude (paid), free text-only models (Groq, OpenRouter).
 **Why:** Steph doesn't want to pay while the app is just starting. Gemini's free tier is the most widely used free option that reads PDFs and photos directly, math included; the free text-only services can't read exam files. The trade-off is privacy: Google says free-tier content is used to improve its products. That's acceptable for one developer testing with blank exams, and the app must switch to a paid AI before anyone else uses it. Both are behind the same interface, so switching is setting `AnthropicApiKey`; Claude wins when both keys are set.

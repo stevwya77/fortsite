@@ -3,12 +3,18 @@ import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
 import { DeleteAccount } from '@/components/delete-account'
 import { Documents } from '@/components/documents'
+import { Practice } from '@/components/practice'
 import { inputClass } from '@/components/form'
 import { Review } from '@/components/review'
 import { Skills } from '@/components/skills'
 import { json, useApi, type Course, type Skill, type Starter } from '@/lib/api'
 
-type View = { name: 'files' } | { name: 'bank' } | { name: 'skills' } | { name: 'review'; documentId: string }
+type View =
+  | { name: 'files' }
+  | { name: 'bank' }
+  | { name: 'skills' }
+  | { name: 'review'; documentId: string }
+  | { name: 'practice'; attemptId: string }
 
 const COURSE_KEY = 'fortsite.courseId'
 
@@ -105,7 +111,9 @@ export function Workspace() {
             key={t.name}
             onClick={() => setView({ name: t.name } as View)}
             className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
-              view.name === t.name || (view.name === 'review' && t.name === 'files')
+              view.name === t.name ||
+              (view.name === 'review' && t.name === 'files') ||
+              (view.name === 'practice' && t.name === 'bank')
                 ? 'border-foreground'
                 : 'border-transparent text-muted-foreground hover:text-foreground'
             }`}
@@ -133,7 +141,17 @@ export function Workspace() {
           onSkillsChanged={loadSkills}
         />
       )}
-      {view.name === 'bank' && <Bank course={course} skills={skills} />}
+      {view.name === 'bank' && (
+        <Bank course={course} skills={skills} onPractice={(attemptId) => setView({ name: 'practice', attemptId })} />
+      )}
+      {view.name === 'practice' && (
+        <Practice
+          key={view.attemptId}
+          attemptId={view.attemptId}
+          onOpen={(attemptId) => setView({ name: 'practice', attemptId })}
+          onExit={() => setView({ name: 'bank' })}
+        />
+      )}
       {view.name === 'skills' && <Skills course={course} skills={skills} onChanged={loadSkills} />}
 
       <DeleteAccount />
