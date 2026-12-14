@@ -96,6 +96,8 @@ export function Study({
 
   const name = (id: string) => skills.find((s) => s.id === id)?.name ?? 'a skill'
   const byId = new Map(progress?.map((p) => [p.skillId, p]))
+  // Layers that have skills, top of the pyramid first.
+  const shown = LAYERS.filter((layer) => skills.some((s) => s.layer === layer))
   const chosen = selected ? skills.find((s) => s.id === selected) : null
   const chosenProgress = selected ? byId.get(selected) : undefined
 
@@ -163,12 +165,18 @@ export function Study({
         </div>
         <Legend />
         {progress && (
-          <div className="flex flex-col gap-3">
-            {LAYERS.map((layer) => {
+          <div className="flex flex-col gap-1">
+            {shown.map((layer, row) => {
               const inLayer = skills.filter((s) => s.layer === layer).sort((a, b) => a.name.localeCompare(b.name))
-              if (!inLayer.length) return null
+              // Each layer is one row, wider toward the base, so the rows make a pyramid.
+              const width = shown.length > 1 ? 50 + (50 * row) / (shown.length - 1) : 100
               return (
-                <div key={layer} className="flex flex-wrap justify-center gap-1.5" aria-label={`Layer ${layer}`}>
+                <div
+                  key={layer}
+                  className="mx-auto flex gap-1"
+                  style={{ width: `${width}%` }}
+                  aria-label={`Layer ${layer}`}
+                >
                   {inLayer.map((s) => {
                     const p = byId.get(s.id)
                     const phase = p?.phase ?? 'new'
@@ -178,12 +186,12 @@ export function Study({
                         onClick={() => setSelected(selected === s.id ? null : s.id)}
                         aria-pressed={selected === s.id}
                         title={`${s.name}: ${PHASE_LABEL[phase]}`}
-                        className={`relative flex min-h-12 w-28 flex-col justify-between overflow-hidden rounded-md border-2 px-2 py-1 text-left text-xs leading-tight ${PHASE_STYLE[phase]} ${
+                        className={`relative flex min-h-16 min-w-0 flex-1 flex-col justify-between overflow-hidden rounded-md border-2 px-1 py-1 text-left text-[10px] leading-tight hyphens-auto sm:px-1.5 sm:text-[11px] ${PHASE_STYLE[phase]} ${
                           selected === s.id ? 'ring-2 ring-foreground ring-offset-1' : ''
                         }`}
                       >
                         {phase === 'learn' && <Crack />}
-                        <span className="relative line-clamp-2 font-medium">{s.name}</span>
+                        <span className="relative line-clamp-3 font-medium">{s.name}</span>
                         <span className="relative flex items-center gap-1 opacity-80">
                           {p && p.evidence > 0 ? pct(p.known) : '–'}
                           {p?.overdue && <Clock className="size-3" aria-label="Review due" />}
