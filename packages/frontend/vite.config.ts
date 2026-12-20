@@ -14,7 +14,8 @@ export default defineConfig({
     // Local dev: /api/* goes to the local API, so the browser sees one origin.
     proxy: {
       "/api": {
-        target: "http://localhost:3000",
+        // 127.0.0.1, not localhost: the dev-sign-in API listens on IPv4 only.
+        target: "http://127.0.0.1:3000",
         rewrite: (p) => p.replace(/^\/api/, ""),
       },
     },

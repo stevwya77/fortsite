@@ -28,7 +28,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | --- | --- | --- | --- |
 | Website | React, Vite, Tailwind, shadcn/ui | CloudFront (static files) | `packages/frontend` |
 | API | Hono on Node 22 | AWS Lambda, us-east-2 | `packages/api/src/app.ts` |
-| Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `ClerkProvider` in the frontend |
+| Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `src/lib/auth.tsx` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
 | AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
@@ -39,7 +39,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
-Locally, the same API runs with an embedded Postgres (PGlite) and saves files to a folder, so only Clerk and the AI need the internet. The tests use the same embedded Postgres with fake sign-in, fake storage and a fake AI, so they need no network at all.
+Locally, the same API runs with an embedded Postgres (PGlite) and saves files to a folder, so only Clerk and the AI need the internet. With `bun run dev:offline`, a local dev sign-in (`src/dev-auth.ts`, frontend `src/lib/auth.tsx`) replaces Clerk, so nothing does; `bun run seed` (`src/seed.ts`) fills the bank with made-up questions and history. The tests use the same embedded Postgres with fake sign-in, fake storage and a fake AI, so they need no network at all.
 
 ## How a request is checked
 

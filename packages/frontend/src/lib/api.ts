@@ -1,5 +1,5 @@
-import { useAuth } from '@clerk/react'
 import { useCallback } from 'react'
+import { useGetToken } from './auth'
 
 const baseUrl = (import.meta.env.VITE_API_URL ?? '/api').replace(/\/+$/, '')
 
@@ -293,11 +293,12 @@ class ApiError extends Error {
 }
 
 /**
- * Returns a fetch for the API that attaches the signed-in user's Clerk token.
+ * Returns a fetch for the API that attaches the signed-in user's token (Clerk's,
+ * or the local dev sign-in's).
  * The token goes in a header, never a cookie, so other sites can't borrow it.
  */
 export function useApi() {
-  const { getToken } = useAuth()
+  const getToken = useGetToken()
 
   return useCallback(
     async <T,>(path: string, init: RequestInit = {}): Promise<T> => {

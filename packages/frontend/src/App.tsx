@@ -1,9 +1,9 @@
-import { Show, SignInButton, UserButton } from '@clerk/react'
 import { Settings as SettingsIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Settings } from '@/components/settings'
 import { Workspace } from '@/components/workspace'
+import { Show, SignInButton, UserButton } from '@/lib/auth'
 
 function App() {
   const [page, setPage] = useState<'study' | 'settings'>('study')

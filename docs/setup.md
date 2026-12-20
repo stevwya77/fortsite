@@ -62,6 +62,21 @@ bun run dev
 
 Open http://localhost:5173, sign up, and upload a PDF. Your local data is kept in `packages/api/.local/`, and deleting that folder resets it.
 
+### Offline: no Clerk, no AI, no internet
+
+For working without any accounts or network, the app has a local dev sign-in and made-up data. You need Bun and the installed dependencies (`bun install` needs the internet once), and no `.env` files.
+
+```bash
+bun run seed          # adds a made-up CS103-style course for the dev student
+bun run dev:offline   # starts the API and frontend with dev sign-in
+```
+
+Open http://localhost:5173 and press **Sign in**: you're the made-up student "student", with ten questions (one still a draft to review), a syllabus, a midterm date and about three weeks of practice history. DFA, NFA and regex answers are checked exactly; other work is saved as "not checked" because there's no AI.
+
+Run the seed while the API is stopped, since the embedded database allows one process at a time. It only adds the data once; `bun run seed --reset` deletes the dev student's data and adds it again. To try a second student, start with `VITE_DEV_USER=sam bun run dev:offline` and sign out and in again: that is a different, empty account.
+
+Dev sign-in signs in anyone who can reach the API, so it is only in the local API: it needs `FORTSITE_DEV_AUTH=1`, listens on 127.0.0.1 only and turns away requests addressed to any other host. The deployed API never includes it, and the frontend only offers it in the Vite dev server, never in a build.
+
 ## 2. Deploy to AWS
 
 ### Create a Neon database

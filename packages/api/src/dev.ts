@@ -1,18 +1,32 @@
 // Local API: embedded Postgres (PGlite) and files on disk, no AWS needed.
-// Sign-in still goes through Clerk, so set CLERK_SECRET_KEY in packages/api/.env
-// (a free Clerk development instance works).
+// Sign-in goes through Clerk (set CLERK_SECRET_KEY in packages/api/.env; a free
+// Clerk development instance works), or, offline, through the local dev
+// sign-in with FORTSITE_DEV_AUTH=1 (src/dev-auth.ts).
 import { join } from "node:path";
 import { createApp } from "./app";
-import { createClerkAuth } from "./auth";
+import { type AuthProvider, createClerkAuth } from "./auth";
+import { createDevAuth, isLocalHost } from "./dev-auth";
 import { createLocalDb } from "./db/local";
 import { createExtractor } from "./extract";
 import { createLocalStorage } from "./storage";
 import { createTutor } from "./tutor";
 
-const secretKey = process.env.CLERK_SECRET_KEY;
-if (!secretKey) {
-  console.error("Missing CLERK_SECRET_KEY. Copy packages/api/.env.example to packages/api/.env and fill it in.");
-  process.exit(1);
+// Offline sign-in: no Clerk, no network. Only ever here, never in the Lambda handler.
+const devAuth = process.env.FORTSITE_DEV_AUTH === "1";
+let auth: AuthProvider;
+if (devAuth) {
+  auth = createDevAuth();
+  console.warn("Dev sign-in is on (FORTSITE_DEV_AUTH=1): no Clerk, local machine only.");
+} else {
+  const secretKey = process.env.CLERK_SECRET_KEY;
+  if (!secretKey) {
+    console.error(
+      "Missing CLERK_SECRET_KEY. Copy packages/api/.env.example to packages/api/.env and fill it in, " +
+        "or set FORTSITE_DEV_AUTH=1 to sign in locally without Clerk.",
+    );
+    process.exit(1);
+  }
+  auth = createClerkAuth({ secretKey });
 }
 
 // Optional: without an AI key, everything works except splitting exams into
@@ -28,7 +42,7 @@ const localDir = join(import.meta.dir, "..", ".local");
 const app = createApp({
   db: await createLocalDb(join(localDir, "db")),
   storage: createLocalStorage(join(localDir, "uploads")),
-  auth: createClerkAuth({ secretKey }),
+  auth,
   extractor,
   tutor: createTutor(aiKeys),
 });
@@ -38,14 +52,20 @@ console.log(`Data saved under ${localDir}`);
 
 Bun.serve({
   port,
+  // With dev sign-in, anyone who can reach the API is signed in, so it listens
+  // on this machine only and turns away requests addressed to any other host.
+  hostname: devAuth ? "127.0.0.1" : undefined,
   // Splitting an exam keeps a request open for minutes. Bun closes idle
   // connections after 10 seconds by default; 255 is its maximum.
   idleTimeout: 255,
   // Logs each request (never the token) so local sign-in problems are easy to trace.
   fetch: async (req) => {
+    if (devAuth && !isLocalHost(req.headers.get("host"))) {
+      return Response.json({ error: "Dev sign-in only answers on localhost" }, { status: 403 });
+    }
     const res = await app.fetch(req);
-    const auth = req.headers.get("authorization") ? "with token" : "no token";
-    console.log(`${req.method} ${new URL(req.url).pathname} (${auth}) -> ${res.status}`);
+    const token = req.headers.get("authorization") ? "with token" : "no token";
+    console.log(`${req.method} ${new URL(req.url).pathname} (${token}) -> ${res.status}`);
     return res;
   },
 });

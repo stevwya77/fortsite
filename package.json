@@ -6,10 +6,12 @@
   ],
   "scripts": {
     "dev": "bun scripts/dev-local.ts",
+    "dev:offline": "FORTSITE_DEV_AUTH=1 VITE_DEV_AUTH=1 bun scripts/dev-local.ts",
     "dev:sst": "sst dev",
     "dev:api": "bun run --cwd packages/api dev",
     "dev:frontend": "bun run --cwd packages/frontend dev",
     "test": "bun run --cwd packages/api test",
+    "seed": "bun run --cwd packages/api seed",
     "deploy": "bun run build:api && sst deploy",
     "remove": "sst remove",
     "build:api": "bun run --cwd packages/api build",
