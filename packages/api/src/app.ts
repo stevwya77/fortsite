@@ -18,6 +18,7 @@ import {
   ownedDocument as loadOwnedDocument,
   ownedQuestion as loadOwnedQuestion,
   ownedSkill as loadOwnedSkill,
+  labelKey,
   publicCourse,
   normalizeName,
   resolveSkills,
@@ -527,7 +528,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
         .select({ label: questions.label, position: questions.position, origin: questions.origin })
         .from(questions)
         .where(eq(questions.documentId, doc.id));
-      const keptLabels = new Set(kept.filter((q) => q.origin === "exam").map((q) => normalizeName(q.label)));
+      const keptLabels = new Set(kept.filter((q) => q.origin === "exam").map((q) => labelKey(q.label)));
       let position = kept.reduce((max, q) => Math.max(max, q.position), -1) + 1;
       // Skills by name, creating any the AI proposed, and any a step names
       // that the course doesn't have yet.
@@ -543,8 +544,8 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       const newQuestions: (typeof questions.$inferInsert & { id: string })[] = [];
       const newSteps: { questionId: string; lines: StepLine[] }[] = [];
       for (const q of result.questions) {
-        if (keptLabels.has(normalizeName(q.label))) continue;
-        keptLabels.add(normalizeName(q.label));
+        if (keptLabels.has(labelKey(q.label))) continue;
+        keptLabels.add(labelKey(q.label));
         const id = crypto.randomUUID();
         const at = position++;
         newQuestions.push({
