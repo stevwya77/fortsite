@@ -20,7 +20,7 @@ import { whenDue } from '@/lib/utils'
 import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type Verdict } from '@/lib/api'
 
 const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
-  { id: 'unit', label: 'Unit', blurb: 'Before you start: which units of the course is this question from? Check every one it draws on.' },
+  { id: 'unit', label: 'Unit', blurb: 'Before you start: which units does this question use? Check every one, including earlier units it builds on.' },
   { id: 'unpack', label: 'Unpack', blurb: 'In your own words: what is the question asking for, and what does it give you?' },
   { id: 'outline', label: 'Outline', blurb: 'Build the plan before doing any math.' },
   { id: 'setup', label: 'Set up', blurb: 'Plug the givens into the plan: values into formulas, or for a proof, the assumptions and definitions written out.' },
@@ -235,7 +235,7 @@ function PinnedNotes({ view }: { view: AttemptView }) {
 }
 
 /**
- * Before stage 1: check off which units the question is from. Checked at once
+ * Before stage 1: check off which units the question uses. Checked at once
  * by code; one try, then the right units are shown.
  */
 function UnitStage({

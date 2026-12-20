@@ -192,7 +192,7 @@ describe("starting an attempt", () => {
 });
 
 describe("the unit step", () => {
-  test("asks which units the question is from, checks it at once, and shows the answer after one try", async () => {
+  test("asks which units the question uses, checks it at once, and shows the answer after one try", async () => {
     const { ctx, tutor } = context();
     const { questions } = await bank(ctx);
     const { view } = await start(ctx, questions[0].id);
@@ -249,7 +249,7 @@ describe("the unit step", () => {
     const right = await body(
       await ctx.send("token-alex", "POST", `/attempts/${fresh.attempt.id}/unit`, { units: ["Regular languages", "Proof techniques"] }),
     );
-    expect(right).toMatchObject({ verdict: "correct", feedback: "Right: it draws on Proof techniques and Regular languages." });
+    expect(right).toMatchObject({ verdict: "correct", feedback: "Right: it uses Proof techniques and Regular languages." });
   });
 
   test("smaller problems and questions without units skip it", async () => {

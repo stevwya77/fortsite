@@ -207,7 +207,7 @@ export const stepSkills = pgTable(
 );
 
 // The solving stages, then done. "unit" is a quick first step where the student
-// checks off which units of the course the question comes from.
+// checks off which units of the course the question uses.
 export const attemptStage = pgEnum("attempt_stage", ["unit", "unpack", "outline", "setup", "solve", "check", "done"]);
 
 // One try at a question. A smaller problem tried while stuck is an attempt

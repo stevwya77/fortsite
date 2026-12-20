@@ -11,7 +11,7 @@ import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
 // The solving flow (milestone 3). A student practices one question in five
 // stages: unpack, outline, set up, solve, check. Before them, a quick unit
-// step asks which units of the course the question comes from. Each stage's work and the
+// step asks which units of the course the question uses. Each stage's work and the
 // feedback on it is saved as a stage response. Stuck on a step, the student
 // can branch into a smaller problem for that step's skill, two levels deep.
 
@@ -425,7 +425,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     return { ...found, detail };
   }
 
-  // The unit step: which units of the course the question comes from. Checked
+  // The unit step: which units of the course the question uses. Checked
   // exactly against the units of the skills its steps use, no AI. One try,
   // then the answer is shown, so it stays a quick warm-up rather than a gate.
   app.post("/attempts/:id/unit", async (c) => {
@@ -499,7 +499,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       if (!answered) return c.json({ error: "This question has no unit step." }, 409);
     }
     if (stage !== "unit" && attempt.unitPending) {
-      return c.json({ error: "Check off which unit the question is from first." }, 409);
+      return c.json({ error: "Check off which units the question uses first." }, 409);
     }
     if (stage !== "unit" && stage !== "unpack" && (!attempt.goalNote || !attempt.givensNote)) {
       return c.json({ error: "Write down the goal and the givens first." }, 409);
@@ -912,7 +912,7 @@ export function gradeUnits(picked: string[], answer: string[]) {
     units.length < 2 ? units.join("") : `${units.slice(0, -1).join(", ")} and ${units[units.length - 1]}`;
   const uses = `This question uses ${list(answer)}.`;
   if (!extra.length && !missed.length) {
-    return { verdict: "correct" as const, feedback: answer.length > 1 ? `Right: it draws on ${list(answer)}.` : `Right: it's from ${answer[0]}.` };
+    return { verdict: "correct" as const, feedback: answer.length > 1 ? `Right: it uses ${list(answer)}.` : `Right: it uses ${answer[0]}.` };
   }
   const notes = [
     missed.length ? `You missed ${list(missed)}.` : "",

@@ -160,7 +160,7 @@ export type AttemptView = {
     stepCount: number
   }
   /**
-   * The unit step: which of the course's units the question comes from. The
+   * The unit step: which of the course's units the question uses. The
    * right units arrive only after the student's one try. Null when the attempt
    * has no unit step (a smaller problem, a drill, or no units to pick from).
    */
