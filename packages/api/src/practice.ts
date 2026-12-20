@@ -10,7 +10,8 @@ import type { FileStorage } from "./storage";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
 // The solving flow (milestone 3). A student practices one question in five
-// stages: unpack, outline, set up, solve, check. Each stage's work and the
+// stages: unpack, outline, set up, solve, check. Before them, a quick unit
+// step asks which units of the course the question comes from. Each stage's work and the
 // feedback on it is saved as a stage response. Stuck on a step, the student
 // can branch into a smaller problem for that step's skill, two levels deep.
 
@@ -62,7 +63,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const stepRows = await db.select().from(steps).where(eq(steps.questionId, questionId)).orderBy(asc(steps.position));
     const tags = stepRows.length
       ? await db
-          .select({ stepId: stepSkills.stepId, skillId: skills.id, name: skills.name })
+          .select({ stepId: stepSkills.stepId, skillId: skills.id, name: skills.name, unit: skills.unit })
           .from(stepSkills)
           .innerJoin(skills, eq(skills.id, stepSkills.skillId))
           .where(inArray(stepSkills.stepId, stepRows.map((s) => s.id)))
@@ -99,11 +100,38 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     return Boolean(seen);
   }
 
-  /** Starts a new attempt, deciding whether decoys are mixed in, and returns how the student sees it. */
-  async function startAttempt(values: Omit<typeof attempts.$inferInsert, "withDecoys">) {
+  /**
+   * The unit step: the course's units to pick from (foundations first) and the
+   * units the question's real steps use. Null when there's nothing to ask: the
+   * question's skills have no unit, the course has only one unit, or the
+   * attempt is a smaller problem or a drill, where the skill is already named.
+   */
+  async function unitQuestion(attempt: Pick<Attempt, "depth" | "focusSkillId">, detail: Detail) {
+    if (attempt.depth > 0 || attempt.focusSkillId || !detail.courseId) return null;
+    const used = new Set(detail.real.flatMap((s) => s.skills.map((t) => t.unit)).filter(Boolean));
+    if (!used.size) return null;
+    const rows = await db
+      .select({ unit: skills.unit, first: sql<number>`min(${skills.layer})::int` })
+      .from(skills)
+      .where(and(eq(skills.courseId, detail.courseId), sql`${skills.unit} <> ''`))
+      .groupBy(skills.unit)
+      .orderBy(sql`min(${skills.layer})`, asc(skills.unit));
+    const choices = rows.map((r) => r.unit);
+    if (choices.length < 2) return null;
+    return { choices, answer: choices.filter((u) => used.has(u)) };
+  }
+
+  /** Starts a new attempt, deciding whether decoys are mixed in and whether it opens with the unit step. */
+  async function startAttempt(values: Omit<typeof attempts.$inferInsert, "withDecoys" | "stage" | "unitPending">) {
+    const detail = await questionDetail(values.questionId);
+    const unit = detail && (await unitQuestion({ depth: values.depth ?? 0, focusSkillId: values.focusSkillId ?? null }, detail));
     const [created] = await db
       .insert(attempts)
-      .values({ ...values, withDecoys: await decoysDue(values.ownerId, values.questionId) })
+      .values({
+        ...values,
+        withDecoys: await decoysDue(values.ownerId, values.questionId),
+        ...(unit ? { stage: "unit" as const, unitPending: true } : {}),
+      })
       .returning();
     return (await view(created!))!;
   }
@@ -201,10 +229,13 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         : Promise.resolve([]),
     ]);
     const q = detail.question;
+    const unit = await unitQuestion(attempt, detail);
+    const unitPick = responses.find((r) => r.stage === "unit" && r.kind === "submit");
     return {
       attempt: {
         id: attempt.id,
         stage: attempt.stage,
+        unitPending: attempt.unitPending,
         depth: attempt.depth,
         parentAttemptId: attempt.parentAttemptId,
         parentStep: attempt.parentStep,
@@ -231,6 +262,17 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         answerKind: q.answerKind,
         stepCount: detail.real.length,
       },
+      // The unit step: the units to pick from, and the right ones only once the student has answered.
+      unit:
+        unit && (attempt.unitPending || unitPick)
+          ? {
+              choices: unit.choices,
+              picked: unitPick ? (JSON.parse(unitPick.text) as string[]) : null,
+              answer: unitPick ? unit.answer : null,
+              verdict: unitPick?.verdict ?? null,
+              feedback: unitPick?.feedback ?? null,
+            }
+          : null,
       // Real steps and decoys, shuffled the same way every time for this attempt.
       outlineBank: shuffle(
         [...detail.real, ...detail.decoys].map((s) => ({ id: s.id, outline: s.outline })),
@@ -241,7 +283,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       outline: attempt.outlineDone
         ? detail.real.map((s) => ({ outline: s.outline, skills: s.skills.map((t) => ({ id: t.skillId, name: t.name })) }))
         : null,
-      responses: await Promise.all(responses.map(publicResponse)),
+      // The unit pick is shown through `unit` above, not as a response.
+      responses: await Promise.all(responses.filter((r) => r.stage !== "unit").map(publicResponse)),
       children: children.map((c) => ({
         id: c.attempt.id,
         label: c.label,
@@ -382,6 +425,40 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     return { ...found, detail };
   }
 
+  // The unit step: which units of the course the question comes from. Checked
+  // exactly against the units of the skills its steps use, no AI. One try,
+  // then the answer is shown, so it stays a quick warm-up rather than a gate.
+  app.post("/attempts/:id/unit", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    if (!w.attempt.unitPending) return c.json({ error: "The unit step is already done." }, 409);
+    const input = await readJson(c, z.object({ units: z.array(z.string().max(200)).max(50) }));
+    if (!input.ok) return input.response;
+    const unit = await unitQuestion(w.attempt, w.detail);
+    if (!unit) {
+      // The question's skills changed since the attempt started; nothing to ask now.
+      await db.update(attempts).set({ unitPending: false, stage: "unpack" }).where(eq(attempts.id, w.attempt.id));
+      const [updated] = await db.select().from(attempts).where(eq(attempts.id, w.attempt.id));
+      return c.json({ view: await view(updated!) });
+    }
+    const picked = [...new Set(input.data.units)];
+    if (!picked.every((u) => unit.choices.includes(u))) {
+      return c.json({ error: "Those units don't match the course. Reload the page; it may have been edited." }, 400);
+    }
+    const result = gradeUnits(picked, unit.answer);
+    await db.update(attempts).set({ unitPending: false }).where(eq(attempts.id, w.attempt.id));
+    await saveResponse({
+      attemptId: w.attempt.id,
+      stage: "unit",
+      kind: "submit",
+      text: JSON.stringify(unit.choices.filter((u) => picked.includes(u))),
+      verdict: result.verdict,
+      feedback: result.feedback,
+    });
+    const [updated] = await db.select().from(attempts).where(eq(attempts.id, w.attempt.id));
+    return c.json({ view: await view(updated!), ...result });
+  });
+
   // Stage 1: the goal and the givens, in the student's own words.
   app.post("/attempts/:id/unpack", async (c) => {
     const w = await workable(c.get("authUserId"), c.req.param("id"));
@@ -404,15 +481,27 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   });
 
   // Moves between stages. Going back is always allowed; going forward needs
-  // the notes from stage 1, and the outline before setting up or solving.
+  // the unit step answered, the notes from stage 1, and the outline before
+  // setting up or solving.
   app.post("/attempts/:id/stage", async (c) => {
     const w = await workable(c.get("authUserId"), c.req.param("id"));
     if ("error" in w) return c.json({ error: w.error }, w.status);
-    const input = await readJson(c, z.object({ stage: z.enum(["unpack", "outline", "setup", "solve", "check"]) }));
+    const input = await readJson(c, z.object({ stage: z.enum(["unit", "unpack", "outline", "setup", "solve", "check"]) }));
     if (!input.ok) return input.response;
     const { stage } = input.data;
     const { attempt } = w;
-    if (stage !== "unpack" && (!attempt.goalNote || !attempt.givensNote)) {
+    if (stage === "unit" && !attempt.unitPending) {
+      const [answered] = await db
+        .select({ id: stageResponses.id })
+        .from(stageResponses)
+        .where(and(eq(stageResponses.attemptId, attempt.id), eq(stageResponses.stage, "unit")))
+        .limit(1);
+      if (!answered) return c.json({ error: "This question has no unit step." }, 409);
+    }
+    if (stage !== "unit" && attempt.unitPending) {
+      return c.json({ error: "Check off which unit the question is from first." }, 409);
+    }
+    if (stage !== "unit" && stage !== "unpack" && (!attempt.goalNote || !attempt.givensNote)) {
       return c.json({ error: "Write down the goal and the givens first." }, 409);
     }
     if (STAGES_AFTER_OUTLINE.has(stage) && !attempt.outlineDone) {
@@ -810,6 +899,28 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
  * Grades an outline order. Feedback gets more specific with each try:
  * first only counts, then which lines are in place, then which lines don't belong.
  */
+/**
+ * Grades the unit step: right if the student checked exactly the units the
+ * question uses, partly if they found some of them, wrong otherwise. The
+ * feedback names the right units, since there's only one try.
+ */
+export function gradeUnits(picked: string[], answer: string[]) {
+  const right = picked.filter((u) => answer.includes(u));
+  const extra = picked.filter((u) => !answer.includes(u));
+  const missed = answer.filter((u) => !picked.includes(u));
+  const list = (units: string[]) =>
+    units.length < 2 ? units.join("") : `${units.slice(0, -1).join(", ")} and ${units[units.length - 1]}`;
+  const uses = `This question uses ${list(answer)}.`;
+  if (!extra.length && !missed.length) {
+    return { verdict: "correct" as const, feedback: answer.length > 1 ? `Right: it draws on ${list(answer)}.` : `Right: it's from ${answer[0]}.` };
+  }
+  const notes = [
+    missed.length ? `You missed ${list(missed)}.` : "",
+    extra.length ? `${list(extra)} ${extra.length > 1 ? "aren't" : "isn't"} part of it.` : "",
+  ].filter(Boolean);
+  return { verdict: right.length ? ("partly" as const) : ("incorrect" as const), feedback: `${uses} ${notes.join(" ")}` };
+}
+
 export function gradeOutline(stepIds: string[], realIds: string[], decoyIds: Set<string>, attempt: number) {
   const correct = stepIds.length === realIds.length && stepIds.every((id, i) => id === realIds[i]);
   if (correct) {

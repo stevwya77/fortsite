@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
 import type { ExtractedExam } from "./extract";
-import { gradeOutline } from "./practice";
+import { gradeOutline, gradeUnits } from "./practice";
 import { body, fakeExtractor, fakeTutor, pdf, photo, setup } from "./test-helpers";
 import { TutorError } from "./tutor";
 
@@ -124,7 +124,7 @@ describe("starting an attempt", () => {
 
     const first = await start(ctx, q.id);
     expect(first.status).toBe(201);
-    expect(first.view.attempt.stage).toBe("unpack");
+    expect(first.view.attempt.stage).toBe("unit");
     const again = await start(ctx, q.id);
     expect(again.status).toBe(200);
     expect(again.view.attempt.id).toBe(first.view.attempt.id);
@@ -191,12 +191,103 @@ describe("starting an attempt", () => {
   });
 });
 
+describe("the unit step", () => {
+  test("asks which units the question is from, checks it at once, and shows the answer after one try", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const id = view.attempt.id;
+
+    expect(view.attempt).toMatchObject({ stage: "unit", unitPending: true });
+    // Every unit of the course, foundations first, and no answer yet.
+    expect(view.unit.choices).toEqual([
+      "Logic",
+      "Proof techniques",
+      "Sets, functions and relations",
+      "Regular languages",
+      "Grammars and Turing machines",
+      "Computability and complexity",
+    ]);
+    expect(view.unit).toMatchObject({ picked: null, answer: null });
+
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/unit`, { units: ["Not a unit"] })).status).toBe(400);
+    const res = await body(await ctx.send("token-alex", "POST", `/attempts/${id}/unit`, { units: ["Logic"] }));
+    expect(res.verdict).toBe("incorrect");
+    expect(res.feedback).toContain("This question uses Proof techniques.");
+    expect(res.view.unit).toMatchObject({ picked: ["Logic"], answer: ["Proof techniques"] });
+    expect(res.view.attempt).toMatchObject({ stage: "unit", unitPending: false });
+    expect(res.view.responses).toEqual([]);
+    // No AI, and no mastery evidence.
+    expect(tutor.calls).toHaveLength(0);
+    expect(await db.execute(sql`select * from skill_evidence`).then((r: any) => r.rows ?? r)).toHaveLength(0);
+
+    // One try only, then on to stage 1, and back to look at it again.
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/unit`, { units: ["Proof techniques"] })).status).toBe(409);
+    expect((await body(await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "unpack" }))).attempt.stage).toBe("unpack");
+    expect((await body(await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "unit" }))).unit.answer).toEqual([
+      "Proof techniques",
+    ]);
+  });
+
+  test("a question drawing on several units needs them all", async () => {
+    const { ctx } = context();
+    const { course, questions } = await bank(ctx);
+    const { skills } = await body(await ctx.send("token-alex", "GET", `/courses/${course.id}`));
+    const dfas = skills.find((s: any) => s.name === "DFAs").id;
+    const q = questions[0];
+    await review(ctx, q, {
+      steps: q.steps.map((s: any, i: number) => ({ ...s, skillIds: i === 1 ? [dfas] : s.skillIds })),
+    });
+    const { view } = await start(ctx, q.id);
+    const res = await body(await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/unit`, { units: ["Proof techniques"] }));
+    expect(res.verdict).toBe("partly");
+    expect(res.feedback).toBe("This question uses Proof techniques and Regular languages. You missed Regular languages.");
+
+    const again = await start(ctx, q.id);
+    const fresh = await body(await ctx.send("token-alex", "POST", `/questions/${q.id}/attempts`, { fresh: true }));
+    expect(again.view.attempt.id).toBe(view.attempt.id);
+    const right = await body(
+      await ctx.send("token-alex", "POST", `/attempts/${fresh.attempt.id}/unit`, { units: ["Regular languages", "Proof techniques"] }),
+    );
+    expect(right).toMatchObject({ verdict: "correct", feedback: "Right: it draws on Proof techniques and Regular languages." });
+  });
+
+  test("smaller problems and questions without units skip it", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const child = await body(await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/smaller`, { step: 0 }));
+    expect(child.attempt).toMatchObject({ stage: "unpack", unitPending: false });
+    expect(child.unit).toBeNull();
+    expect((await ctx.send("token-alex", "POST", `/attempts/${child.attempt.id}/stage`, { stage: "unit" })).status).toBe(409);
+
+    // A question whose skills have no unit.
+    await db.execute(sql`update skills set unit = '' where name = 'DFAs'`);
+    const dfa = await start(ctx, questions.find((q) => q.label === "3").id);
+    expect(dfa.view.attempt.stage).toBe("unpack");
+    expect(dfa.view.unit).toBeNull();
+  });
+
+  test("grades units exactly", () => {
+    expect(gradeUnits(["A"], ["A"]).verdict).toBe("correct");
+    expect(gradeUnits(["A", "B"], ["A"])).toEqual({ verdict: "partly", feedback: "This question uses A. B isn't part of it." });
+    expect(gradeUnits([], ["A", "B", "C"])).toEqual({
+      verdict: "incorrect",
+      feedback: "This question uses A, B and C. You missed A, B and C.",
+    });
+  });
+});
+
 describe("the five stages", () => {
   test("unpack, outline, set up, solve and check, end to end", async () => {
     const { ctx, tutor } = context();
     const { questions } = await bank(ctx);
     const { view } = await startWithDecoys(ctx, questions[0].id);
     const id = view.attempt.id;
+
+    // The unit step comes first.
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "unpack" })).status).toBe(409);
+    await ctx.send("token-alex", "POST", `/attempts/${id}/unit`, { units: ["Proof techniques"] });
 
     // Can't skip ahead without the notes.
     expect((await ctx.send("token-alex", "POST", `/attempts/${id}/stage`, { stage: "outline" })).status).toBe(409);
@@ -455,6 +546,7 @@ describe("privacy", () => {
     expect((await ctx.send("token-sam", "GET", `/questions/${questions[0].id}/attempts`)).status).toBe(404);
     expect((await ctx.send("token-sam", "GET", `/attempts/${id}`)).status).toBe(404);
     expect((await ctx.send("token-sam", "DELETE", `/attempts/${id}`)).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/unit`, { units: ["Logic"] })).status).toBe(404);
     expect((await ctx.send("token-sam", "POST", `/attempts/${id}/unpack`, { goal: "g", givens: "x" })).status).toBe(404);
     expect((await ctx.send("token-sam", "POST", `/attempts/${id}/stage`, { stage: "unpack" })).status).toBe(404);
     expect((await ctx.send("token-sam", "POST", `/attempts/${id}/outline`, { stepIds: ["x"] })).status).toBe(404);
@@ -467,6 +559,7 @@ describe("privacy", () => {
 
     const mine = await body(await ctx.send("token-alex", "GET", `/attempts/${id}`));
     expect(mine.attempt.goalNote).toBe("");
+    expect(mine.attempt.unitPending).toBe(true);
   });
 
   test("a smaller problem never comes from another student's bank", async () => {

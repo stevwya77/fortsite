@@ -206,8 +206,9 @@ export const stepSkills = pgTable(
   (t) => [primaryKey({ columns: [t.stepId, t.skillId] }), index("step_skills_skill_idx").on(t.skillId)],
 );
 
-// The five solving stages, then done.
-export const attemptStage = pgEnum("attempt_stage", ["unpack", "outline", "setup", "solve", "check", "done"]);
+// The solving stages, then done. "unit" is a quick first step where the student
+// checks off which units of the course the question comes from.
+export const attemptStage = pgEnum("attempt_stage", ["unit", "unpack", "outline", "setup", "solve", "check", "done"]);
 
 // One try at a question. A smaller problem tried while stuck is an attempt
 // whose parent is the attempt it came from (at most two levels deep).
@@ -228,6 +229,9 @@ export const attempts = pgTable(
     focusSkillId: uuid("focus_skill_id").references(() => skills.id, { onDelete: "set null" }),
     depth: integer("depth").notNull().default(0),
     stage: attemptStage("stage").notNull().default("unpack"),
+    // The unit step still has to be answered before stage 1. Set when an
+    // attempt starts with that step; attempts from before it existed skip it.
+    unitPending: boolean("unit_pending").notNull().default(false),
     // Stage 1 notes, pinned at the side for the rest of the question.
     goalNote: text("goal_note").notNull().default(""),
     givensNote: text("givens_note").notNull().default(""),
