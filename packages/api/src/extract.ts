@@ -99,7 +99,7 @@ For each question in the document:
 Rules:
 - Never copy a person's name, student ID, email or signature into your output. If the document is a student's graded work, ignore their answers and marks; extract only the questions.
 - Skip cover pages, instructions and honor code text.
-- Use Markdown. Write inline math between single $ signs, like $P(k)$. Write display math (grammars, aligned equations, multi-line formulas) as its own block: a line containing only $$, the LaTeX, then a line containing only $$. Never put text on the same line as a $$. Outline lines and decoys use inline math only.`;
+- Use Markdown. Write inline math between single $ signs, like $P(k)$, and close every $ you open. Write display math (grammars, aligned equations, multi-line formulas) as its own block: a line containing only $$, the LaTeX, then a line containing only $$. Never put text on the same line as a $$. Outline lines and decoys use inline math only.`;
 
 function skillList(existingSkills: ExtractInput["existingSkills"]) {
   return existingSkills.length
