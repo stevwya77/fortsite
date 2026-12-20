@@ -15,11 +15,18 @@ import {
   groupBy,
   insertSteps,
   ownedCourse as loadOwnedCourse,
+  ownedDocument as loadOwnedDocument,
+  ownedQuestion as loadOwnedQuestion,
+  ownedSkill as loadOwnedSkill,
+  publicCourse,
+  normalizeName,
+  resolveSkills,
+  skillsInCourse,
   type StepLine,
 } from "./queries";
 import { STARTER_GRAPHS } from "./starter-skills";
 import type { FileStorage } from "./storage";
-import type { Tutor } from "./tutor";
+import { TutorError, type Tutor } from "./tutor";
 
 const { users, documents, documentKind, courses, skills, skillPrerequisites, questions, steps, stepSkills } =
   schema;
@@ -185,12 +192,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   // document gets the same 404 as a missing one, so IDs reveal nothing.
   async function ownedDocument(authUserId: string, id: string) {
     if (!UUID.test(id)) return null;
-    const user = await currentUser(authUserId);
-    const [doc] = await db
-      .select()
-      .from(documents)
-      .where(and(eq(documents.id, id), eq(documents.ownerId, user.id)));
-    return doc ?? null;
+    return loadOwnedDocument(db, (await currentUser(authUserId)).id, id);
   }
 
   app.get("/documents/:id", async (c) => {
@@ -256,16 +258,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 
   const ownedCourse = (userId: string, id: string) => loadOwnedCourse(db, userId, id);
   const courseSkills = (courseId: string) => loadCourseSkills(db, courseId);
-
-  async function ownedSkill(userId: string, id: string) {
-    if (!UUID.test(id)) return null;
-    const [row] = await db
-      .select({ skill: skills })
-      .from(skills)
-      .innerJoin(courses, eq(courses.id, skills.courseId))
-      .where(and(eq(skills.id, id), eq(courses.ownerId, userId)));
-    return row?.skill ?? null;
-  }
+  const ownedSkill = (userId: string, id: string) => loadOwnedSkill(db, userId, id);
 
   app.get("/courses", async (c) => {
     const user = await currentUser(c.get("authUserId"));
@@ -332,17 +325,8 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   });
 
   /** Checks that every required skill is in the course and not the skill itself. */
-  async function validRequires(courseId: string, requires: string[], selfId?: string) {
-    const unique = [...new Set(requires)];
-    if (selfId && unique.includes(selfId)) return null;
-    if (!unique.every((id) => UUID.test(id))) return null;
-    if (!unique.length) return unique;
-    const found = await db
-      .select({ id: skills.id })
-      .from(skills)
-      .where(and(eq(skills.courseId, courseId), inArray(skills.id, unique)));
-    return found.length === unique.length ? unique : null;
-  }
+  const validRequires = (courseId: string, requires: string[], selfId?: string) =>
+    selfId && requires.includes(selfId) ? null : skillsInCourse(db, courseId, requires);
 
   app.post("/courses/:id/skills", async (c) => {
     const user = await currentUser(c.get("authUserId"));
@@ -543,56 +527,24 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
         .select({ label: questions.label, position: questions.position, origin: questions.origin })
         .from(questions)
         .where(eq(questions.documentId, doc.id));
-      const keptLabels = new Set(kept.filter((q) => q.origin === "exam").map((q) => normalize(q.label)));
+      const keptLabels = new Set(kept.filter((q) => q.origin === "exam").map((q) => normalizeName(q.label)));
       let position = kept.reduce((max, q) => Math.max(max, q.position), -1) + 1;
-      // Skills by lowercase name, creating any the AI proposed.
-      const existing = await tx.select().from(skills).where(eq(skills.courseId, courseId));
-      const idByName = new Map(existing.map((s) => [normalize(s.name), s.id]));
-      const skillId = async (name: string, layer = 1, description = "", unit = "") => {
-        const key = normalize(name);
-        if (!key) return null;
-        const known = idByName.get(key);
-        if (known) return known;
-        const [created] = await tx
-          .insert(skills)
-          .values({
-            courseId,
-            name: name.trim().slice(0, 120),
-            description,
-            layer: clampLayer(layer),
-            unit: unit.trim().slice(0, 80),
-            source: "ai",
-          })
-          .onConflictDoNothing()
-          .returning();
-        if (!created) return null;
-        idByName.set(key, created.id);
-        return created.id;
-      };
-
-      const newSkillIds = new Map<string, string>();
-      for (const s of result.newSkills) {
-        const id = await skillId(s.name, s.layer, s.description.trim(), s.unit);
-        if (id) newSkillIds.set(s.name, id);
-      }
-      for (const s of result.newSkills) {
-        const id = newSkillIds.get(s.name);
-        if (!id) continue;
-        for (const r of s.requires) {
-          const requiredId = idByName.get(normalize(r));
-          if (requiredId && requiredId !== id) {
-            await tx.insert(skillPrerequisites).values({ skillId: id, requiresSkillId: requiredId }).onConflictDoNothing();
-          }
-        }
-      }
+      // Skills by name, creating any the AI proposed, and any a step names
+      // that the course doesn't have yet.
+      const proposed = new Set(result.newSkills.map((s) => normalizeName(s.name)));
+      const named = result.questions
+        .flatMap((q) => q.steps.flatMap((s) => s.skills))
+        .filter((name) => !proposed.has(normalizeName(name)))
+        .map((name) => ({ name, description: "", layer: 1, unit: "", requires: [] }));
+      const { idOf } = await resolveSkills(tx, courseId, [...result.newSkills, ...named]);
 
       // Builds every new question and its lines first, then saves them in
       // three queries (questions, steps, skill tags) instead of one per row.
       const newQuestions: (typeof questions.$inferInsert & { id: string })[] = [];
       const newSteps: { questionId: string; lines: StepLine[] }[] = [];
       for (const q of result.questions) {
-        if (keptLabels.has(normalize(q.label))) continue;
-        keptLabels.add(normalize(q.label));
+        if (keptLabels.has(normalizeName(q.label))) continue;
+        keptLabels.add(normalizeName(q.label));
         const id = crypto.randomUUID();
         const at = position++;
         newQuestions.push({
@@ -606,16 +558,15 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
           topic: q.topic?.trim() || null,
           ...exactAnswer(q.exactAnswer),
         });
-        const lines: StepLine[] = [];
-        for (const s of q.steps) {
-          const ids = new Set<string>();
-          for (const name of s.skills) {
-            const skill = await skillId(name);
-            if (skill) ids.add(skill);
-          }
-          lines.push({ outline: s.outline, work: s.work, isDecoy: false, skillIds: ids });
-        }
-        for (const d of q.decoys) lines.push({ outline: d, work: "", isDecoy: true, skillIds: [] });
+        const lines: StepLine[] = [
+          ...q.steps.map((s) => ({
+            outline: s.outline,
+            work: s.work,
+            isDecoy: false,
+            skillIds: s.skills.map(idOf).filter((id): id is string => id !== null),
+          })),
+          ...q.decoys.map((d) => ({ outline: d, work: "", isDecoy: true, skillIds: [] })),
+        ];
         newSteps.push({ questionId: id, lines });
       }
       if (newQuestions.length) await tx.insert(questions).values(newQuestions);
@@ -627,14 +578,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   // ---------------------------------------------------------------------------
   // Questions. Each belongs to one student (ownerId) and one of their documents.
 
-  async function ownedQuestion(userId: string, id: string) {
-    if (!UUID.test(id)) return null;
-    const [question] = await db
-      .select()
-      .from(questions)
-      .where(and(eq(questions.id, id), eq(questions.ownerId, userId)));
-    return question ?? null;
-  }
+  const ownedQuestion = (userId: string, id: string) => loadOwnedQuestion(db, userId, id);
 
   /** Questions with their steps and each step's skill IDs, in order. */
   async function withSteps(rows: schema.Question[]) {
@@ -722,16 +666,9 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 
     // Skill tags must come from the course of the question's document.
     const [doc] = await db.select().from(documents).where(eq(documents.id, question.documentId));
-    const tagIds = [...new Set(input.data.steps.flatMap((s) => s.skillIds))];
-    if (tagIds.length) {
-      if (!doc?.courseId || !tagIds.every((id) => UUID.test(id))) {
-        return c.json({ error: "Skills must belong to this question's course" }, 400);
-      }
-      const found = await db
-        .select({ id: skills.id })
-        .from(skills)
-        .where(and(eq(skills.courseId, doc.courseId), inArray(skills.id, tagIds)));
-      if (found.length !== tagIds.length) return c.json({ error: "Skills must belong to this question's course" }, 400);
+    const tagIds = input.data.steps.flatMap((s) => s.skillIds);
+    if (tagIds.length && !(doc?.courseId && (await skillsInCourse(db, doc.courseId, tagIds)))) {
+      return c.json({ error: "Skills must belong to this question's course" }, 400);
     }
 
     const kind = input.data.answerKind ?? question.answerKind;
@@ -779,6 +716,8 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {
+    // The AI tutor's failures carry a message meant for the student.
+    if (err instanceof TutorError) return c.json({ error: err.message }, 502);
     console.error(`${c.req.method} ${c.req.path} failed: ${describeError(err)}`);
     return c.json({ error: "Something went wrong" }, 500);
   });
@@ -806,10 +745,6 @@ function publicDocument(doc: Document) {
     sizeBytes: doc.sizeBytes,
     createdAt: doc.createdAt,
   };
-}
-
-function publicCourse(course: schema.Course) {
-  return { id: course.id, name: course.name, mode: course.mode, createdAt: course.createdAt };
 }
 
 function publicSkill(skill: schema.Skill) {
@@ -866,8 +801,6 @@ function exactAnswer(answer: ExtractedExam["questions"][number]["exactAnswer"]) 
   return answerKeyError(answer.kind, answer.key) ? {} : { answerKind: answer.kind, answerKey: answer.key.trim() };
 }
 
-const normalize = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
-const clampLayer = (layer: number) => Math.min(6, Math.max(1, Math.round(layer) || 1));
 
 function isUniqueViolation(err: unknown) {
   const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as any)?.cause?.code;

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/form'
 import { RichText } from '@/components/rich-text'
 import { json, useApi, type AttemptView, type Course, type Question, type Skill } from '@/lib/api'
+import { bySkillOrder } from '@/lib/utils'
 
 /** Every question in a course, optionally only those that use one skill. */
 export function Bank({
@@ -46,7 +47,7 @@ export function Bank({
   }, [api, course.id, skillId])
 
   const skillName = (id: string) => skills.find((s) => s.id === id)?.name
-  const byLayer = [...skills].sort((a, b) => a.layer - b.layer || a.name.localeCompare(b.name))
+  const byLayer = [...skills].sort(bySkillOrder)
 
   return (
     <section className="flex flex-col gap-4">

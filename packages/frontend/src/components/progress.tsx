@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertTriangle, ArrowLeft, Clock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { localToday, shortDate, weightSourceText, whenDue } from '@/lib/utils'
+import { bySkillOrder, localToday, shortDate, weightSourceText, whenDue } from '@/lib/utils'
 import {
   json,
   useApi,
@@ -343,7 +343,7 @@ function groupUnits(skills: Skill[]): Unit[] {
   }
   const avg = (list: Skill[]) => list.reduce((n, s) => n + s.layer, 0) / list.length
   return [...byUnit.entries()]
-    .map(([name, list]) => ({ name, skills: list.sort((a, b) => a.layer - b.layer || a.name.localeCompare(b.name)) }))
+    .map(([name, list]) => ({ name, skills: list.sort(bySkillOrder) }))
     .sort((a, b) => Number(a.name === UNSORTED) - Number(b.name === UNSORTED) || avg(a.skills) - avg(b.skills))
 }
 

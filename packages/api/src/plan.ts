@@ -3,8 +3,8 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import type { ExtractedRubric, ExtractedSyllabus } from "./course-docs";
 import { schema, type Db } from "./db";
-import { readJson, UUID, type Env } from "./http";
-import { groupBy, ownedCourse, resolveSkills } from "./queries";
+import { readJson, UUID, type CurrentUser, type Env } from "./http";
+import { groupBy, ownedCourse, ownedDocument, publicCourse, resolveSkills, skillsInCourse } from "./queries";
 
 // Study modes (milestone 5). A course is studied along with the class
 // (practice follows the syllabus week by week) or crammed for an exam
@@ -13,7 +13,7 @@ import { groupBy, ownedCourse, resolveSkills } from "./queries";
 // works out from them what a session may practice and how to rank it.
 // The session itself is built by planNext in src/progress.ts.
 
-const { courses, courseExams, documents, questions, rubricWeights, skills, stepSkills, steps, syllabusWeeks, syllabusWeekSkills } =
+const { courses, courseExams, documents, questions, rubricWeights, stepSkills, steps, syllabusWeeks, syllabusWeekSkills } =
   schema;
 
 export type StudyMode = (typeof schema.studyMode.enumValues)[number];
@@ -35,6 +35,18 @@ export const daysBetween = (from: string, to: string) =>
 // ---------------------------------------------------------------------------
 // Saving what the AI read.
 
+type NewWeek = { week: number; startsOn: string | null; title: string; topics: string; skillIds: Iterable<string> };
+
+/** Replaces a course's syllabus weeks and the skills each one teaches, in two inserts. Pass a transaction. */
+async function replaceWeeks(tx: Db, courseId: string, weeks: NewWeek[]) {
+  await tx.delete(syllabusWeeks).where(eq(syllabusWeeks.courseId, courseId));
+  if (!weeks.length) return;
+  const rows = weeks.map(({ skillIds: _, ...w }) => ({ id: crypto.randomUUID(), courseId, ...w }));
+  await tx.insert(syllabusWeeks).values(rows);
+  const tags = weeks.flatMap((w, i) => [...new Set(w.skillIds)].map((skillId) => ({ weekId: rows[i]!.id, skillId })));
+  if (tags.length) await tx.insert(syllabusWeekSkills).values(tags);
+}
+
 /**
  * Replaces the course's syllabus weeks with the ones the AI read, and adds its
  * exams (an exam with the same name as one already there updates its date).
@@ -42,24 +54,20 @@ export const daysBetween = (from: string, to: string) =>
 export async function saveSyllabus(db: Db, courseId: string, result: ExtractedSyllabus) {
   await db.transaction(async (tx) => {
     const { idOf } = await resolveSkills(tx, courseId, result.newSkills);
-    await tx.delete(syllabusWeeks).where(eq(syllabusWeeks.courseId, courseId));
     const seen = new Set<number>();
-    const weeks = result.weeks
-      .filter((w) => w.week >= 1 && w.week <= 60 && !seen.has(w.week) && seen.add(w.week))
-      .map((w) => ({
-        id: crypto.randomUUID(),
-        courseId,
-        week: w.week,
-        startsOn: w.startsOn && isIsoDate(w.startsOn) ? w.startsOn : null,
-        title: w.title.trim().slice(0, 120),
-        topics: w.topics.trim().slice(0, 1000),
-        skillIds: new Set(w.skills.map(idOf).filter((id): id is string => id !== null)),
-      }));
-    if (weeks.length) {
-      await tx.insert(syllabusWeeks).values(weeks.map(({ skillIds: _, ...w }) => w));
-      const tags = weeks.flatMap((w) => [...w.skillIds].map((skillId) => ({ weekId: w.id, skillId })));
-      if (tags.length) await tx.insert(syllabusWeekSkills).values(tags);
-    }
+    await replaceWeeks(
+      tx,
+      courseId,
+      result.weeks
+        .filter((w) => w.week >= 1 && w.week <= 60 && !seen.has(w.week) && seen.add(w.week))
+        .map((w) => ({
+          week: w.week,
+          startsOn: w.startsOn && isIsoDate(w.startsOn) ? w.startsOn : null,
+          title: w.title.trim().slice(0, 120),
+          topics: w.topics.trim().slice(0, 1000),
+          skillIds: w.skills.map(idOf).filter((id): id is string => id !== null),
+        })),
+    );
 
     const existing = await tx.select().from(courseExams).where(eq(courseExams.courseId, courseId));
     const byName = new Map(existing.map((e) => [e.name.trim().toLowerCase(), e]));
@@ -322,24 +330,12 @@ export function studentToday(param: string | undefined, now = new Date()) {
 // ---------------------------------------------------------------------------
 // Routes.
 
-type Deps = { db: Db; currentUser: (authUserId: string) => Promise<schema.User> };
+type Deps = { db: Db; currentUser: CurrentUser };
 
 export function planRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
   async function courseFor(c: { get: (k: "authUserId") => string }, id: string) {
     const user = await currentUser(c.get("authUserId"));
     return { user, course: await ownedCourse(db, user.id, id) };
-  }
-
-  /** Checks that every skill ID belongs to the course. */
-  async function courseSkillIds(courseId: string, ids: string[]) {
-    const unique = [...new Set(ids)];
-    if (!unique.every((id) => UUID.test(id))) return null;
-    if (!unique.length) return unique;
-    const found = await db
-      .select({ id: skills.id })
-      .from(skills)
-      .where(and(eq(skills.courseId, courseId), inArray(skills.id, unique)));
-    return found.length === unique.length ? unique : null;
   }
 
   // Changes the course's study mode (or its name).
@@ -354,7 +350,7 @@ export function planRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
     const [updated] = Object.keys(changes).length
       ? await db.update(courses).set(changes).where(eq(courses.id, course.id)).returning()
       : [course];
-    return c.json({ course: { id: updated!.id, name: updated!.name, mode: updated!.mode, createdAt: updated!.createdAt } });
+    return c.json({ course: publicCourse(updated!) });
   });
 
   // Everything the Plan tab edits: syllabus weeks, exams and rubric weights.
@@ -386,21 +382,14 @@ export function planRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
     if (!input.ok) return input.response;
     const numbers = input.data.weeks.map((w) => w.week);
     if (new Set(numbers).size !== numbers.length) return c.json({ error: "Each week number can appear only once" }, 400);
-    const ids = await courseSkillIds(course.id, input.data.weeks.flatMap((w) => w.skillIds));
+    const ids = await skillsInCourse(db, course.id, input.data.weeks.flatMap((w) => w.skillIds));
     if (!ids) return c.json({ error: "Skills must belong to this course" }, 400);
     await db.transaction(async (tx) => {
-      await tx.delete(syllabusWeeks).where(eq(syllabusWeeks.courseId, course.id));
-      const rows = input.data.weeks.map((w) => ({
-        id: crypto.randomUUID(),
-        courseId: course.id,
-        week: w.week,
-        startsOn: w.startsOn ?? null,
-        title: w.title.trim(),
-        topics: w.topics.trim(),
-      }));
-      if (rows.length) await tx.insert(syllabusWeeks).values(rows);
-      const tags = input.data.weeks.flatMap((w, i) => [...new Set(w.skillIds)].map((skillId) => ({ weekId: rows[i]!.id, skillId })));
-      if (tags.length) await tx.insert(syllabusWeekSkills).values(tags);
+      await replaceWeeks(
+        tx,
+        course.id,
+        input.data.weeks.map((w) => ({ ...w, startsOn: w.startsOn ?? null, title: w.title.trim(), topics: w.topics.trim() })),
+      );
       // An exam can't cover a week that no longer exists.
       await tx
         .update(courseExams)
@@ -466,17 +455,12 @@ export function planRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
   // Saves a rubric's points per skill, as the student corrected them.
   app.put("/documents/:id/weights", async (c) => {
     const user = await currentUser(c.get("authUserId"));
-    const id = c.req.param("id");
-    if (!UUID.test(id)) return c.json({ error: "Not found" }, 404);
-    const [doc] = await db
-      .select()
-      .from(documents)
-      .where(and(eq(documents.id, id), eq(documents.ownerId, user.id)));
+    const doc = await ownedDocument(db, user.id, c.req.param("id"));
     if (!doc) return c.json({ error: "Not found" }, 404);
     if (doc.kind !== "rubric" || !doc.courseId) return c.json({ error: "Only a rubric in a course has weights" }, 400);
     const input = await readJson(c, WeightsInput);
     if (!input.ok) return input.response;
-    const ids = await courseSkillIds(doc.courseId, input.data.weights.map((w) => w.skillId));
+    const ids = await skillsInCourse(db, doc.courseId, input.data.weights.map((w) => w.skillId));
     if (!ids || ids.length !== input.data.weights.length) {
       return c.json({ error: "Each skill must belong to this course and appear once" }, 400);
     }

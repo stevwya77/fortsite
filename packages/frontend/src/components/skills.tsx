@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { inputClass, textareaClass } from '@/components/form'
 import { json, useApi, type Course, type Skill } from '@/lib/api'
+import { useAction } from '@/lib/use-action'
 
 const LAYERS = [1, 2, 3, 4, 5, 6]
 
@@ -9,33 +10,26 @@ const LAYERS = [1, 2, 3, 4, 5, 6]
 export function Skills({ course, skills, onChanged }: { course: Course; skills: Skill[]; onChanged: () => void }) {
   const api = useApi()
   const [editing, setEditing] = useState<string | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { error, run } = useAction()
 
   const nameOf = (id: string) => skills.find((s) => s.id === id)?.name ?? 'Unknown'
 
-  async function save(id: string | null, data: Partial<Skill>) {
-    setError(null)
-    try {
+  /** Returns whether it saved, so the form keeps what was typed if not. */
+  function save(id: string | null, data: Partial<Skill>) {
+    return run(async () => {
       if (id) await api(`/skills/${id}`, json('PATCH', data))
       else await api(`/courses/${course.id}/skills`, json('POST', data))
       setEditing(null)
       onChanged()
-      return true
-    } catch (err) {
-      setError((err as Error).message)
-      return false
-    }
+    })
   }
 
   async function remove(skill: Skill) {
     if (!window.confirm(`Delete "${skill.name}"? It will be removed from every step tagged with it.`)) return
-    setError(null)
-    try {
+    await run(async () => {
       await api(`/skills/${skill.id}`, { method: 'DELETE' })
       onChanged()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   return (

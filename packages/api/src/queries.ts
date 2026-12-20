@@ -2,9 +2,11 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { schema, type Db } from "./db";
 import { UUID } from "./http";
 
-// Database reads and writes shared by the route files (app.ts, practice.ts, progress.ts).
+// Database reads and writes shared by the route files (app.ts, practice.ts,
+// progress.ts, plan.ts). The owned* lookups return null for a malformed ID, a
+// missing row, or another student's row alike, so routes answer all three with 404.
 
-const { courses, questions, skills, skillPrerequisites, steps, stepSkills } = schema;
+const { courses, documents, questions, skills, skillPrerequisites, steps, stepSkills } = schema;
 
 /** Groups items by a key, keeping their order within each group. */
 export function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
@@ -26,6 +28,57 @@ export async function ownedCourse(db: Db, userId: string, id: string) {
     .from(courses)
     .where(and(eq(courses.id, id), eq(courses.ownerId, userId)));
   return course ?? null;
+}
+
+/** A document, only if this student owns it. */
+export async function ownedDocument(db: Db, userId: string, id: string) {
+  if (!UUID.test(id)) return null;
+  const [doc] = await db
+    .select()
+    .from(documents)
+    .where(and(eq(documents.id, id), eq(documents.ownerId, userId)));
+  return doc ?? null;
+}
+
+/** A question, only if this student owns it. */
+export async function ownedQuestion(db: Db, userId: string, id: string) {
+  if (!UUID.test(id)) return null;
+  const [question] = await db
+    .select()
+    .from(questions)
+    .where(and(eq(questions.id, id), eq(questions.ownerId, userId)));
+  return question ?? null;
+}
+
+/** A skill, only if it's in one of this student's courses. */
+export async function ownedSkill(db: Db, userId: string, id: string) {
+  if (!UUID.test(id)) return null;
+  const [row] = await db
+    .select({ skill: skills })
+    .from(skills)
+    .innerJoin(courses, eq(courses.id, skills.courseId))
+    .where(and(eq(skills.id, id), eq(courses.ownerId, userId)));
+  return row?.skill ?? null;
+}
+
+/** What the API sends back for a course. */
+export function publicCourse(course: schema.Course) {
+  return { id: course.id, name: course.name, mode: course.mode, createdAt: course.createdAt };
+}
+
+/**
+ * Checks that every skill ID is a skill in this course. Returns the IDs
+ * without repeats, or null if any is malformed or belongs elsewhere.
+ */
+export async function skillsInCourse(db: Db, courseId: string, ids: string[]) {
+  const unique = [...new Set(ids)];
+  if (!unique.every((id) => UUID.test(id))) return null;
+  if (!unique.length) return unique;
+  const found = await db
+    .select({ id: skills.id })
+    .from(skills)
+    .where(and(eq(skills.courseId, courseId), inArray(skills.id, unique)));
+  return found.length === unique.length ? unique : null;
 }
 
 /** A course's skills, foundations first, with the IDs of the skills each one requires. */
@@ -55,6 +108,9 @@ export async function courseSkills(db: Db, courseId: string) {
 
 /** SQL for the number of real (not decoy) steps in the selected question. */
 export const realStepCount = sql<number>`(select count(*)::int from ${steps} where ${steps.questionId} = ${questions.id} and not ${steps.isDecoy})`;
+
+/** SQL for whether the selected question can be practiced: reviewed, or a practice problem the AI wrote. */
+export const practicable = sql`(${questions.status} = 'reviewed' or ${questions.origin} = 'practice')`;
 
 export type StepLine = { outline: string; work: string; isDecoy: boolean; skillIds: Iterable<string> };
 

@@ -168,6 +168,25 @@ describe("splitting a document into questions", () => {
     expect(bank.questions.map((q: any) => q.label)).toEqual(["2a"]);
   });
 
+  test("a skill a step names that the course doesn't have is added, even if the AI didn't propose it", async () => {
+    const extractor = fakeExtractor();
+    const [q1] = exam.questions;
+    extractor.next = {
+      questions: [{ ...q1!, steps: [{ outline: "Count", work: "...", skills: ["Pigeonhole counting", "direct  PROOF"] }] }],
+      newSkills: [],
+    };
+    const ctx = setup(db, { extractor });
+    const { course, document } = await courseWithExam(ctx);
+    expect((await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`)).status).toBe(200);
+
+    const { skills } = await body(await ctx.send("token-alex", "GET", `/courses/${course.id}`));
+    const added = skills.find((s: any) => s.name === "Pigeonhole counting");
+    expect(added).toMatchObject({ source: "ai", layer: 1, unit: "", description: "", requires: [] });
+    const direct = skills.find((s: any) => s.name === "Direct proof");
+    const { questions } = await body(await ctx.send("token-alex", "GET", `/documents/${document.id}/questions`));
+    expect(questions[0].steps[0].skillIds.sort()).toEqual([added.id, direct.id].sort());
+  });
+
   test("running it again replaces drafts but keeps reviewed questions", async () => {
     const extractor = fakeExtractor();
     extractor.next = exam;
