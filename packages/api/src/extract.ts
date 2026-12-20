@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AiError, createAi, type AiFailure, type Ask } from "./ai";
+import { courseDocReader, type CourseDocInput, type ExtractedRubric, type ExtractedSyllabus } from "./course-docs";
 import { batches, cutPages, findQuestions, type FoundQuestion } from "./pdf-split";
 
 /**
@@ -13,6 +14,10 @@ import { batches, cutPages, findQuestions, type FoundQuestion } from "./pdf-spli
  */
 export type QuestionExtractor = {
   extract(input: ExtractInput, save: (part: ExtractedExam) => Promise<void>): Promise<void>;
+  /** Reads a syllabus's weeks and exam dates (src/course-docs.ts). */
+  readSyllabus(input: CourseDocInput): Promise<ExtractedSyllabus>;
+  /** Reads a grading rubric's points per skill (src/course-docs.ts). */
+  readRubric(input: CourseDocInput): Promise<ExtractedRubric>;
 };
 
 export type ExtractInput = {
@@ -154,6 +159,7 @@ export function extractorOn(ask: Ask): QuestionExtractor {
   };
 
   return {
+    ...courseDocReader(ask),
     async extract(input, save) {
       checkType(input.file.contentType);
       const found = input.file.contentType === "application/pdf" ? await findQuestions(input.file.bytes) : null;

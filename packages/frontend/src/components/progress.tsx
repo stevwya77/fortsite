@@ -2,8 +2,20 @@ import { useCallback, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { AlertTriangle, ArrowLeft, Clock } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { whenDue } from '@/lib/utils'
-import { json, useApi, type AttemptView, type Course, type NextItem, type NextUp, type Phase, type Skill, type SkillProgress } from '@/lib/api'
+import { localToday, shortDate, weightSourceText, whenDue } from '@/lib/utils'
+import {
+  json,
+  useApi,
+  type AttemptView,
+  type Course,
+  type NextItem,
+  type NextUp,
+  type Phase,
+  type PlanSummary,
+  type Skill,
+  type SkillProgress,
+  type StudyMode,
+} from '@/lib/api'
 
 const KIND_LABEL: Record<NextItem['kind'], string> = {
   continue: 'Pick up',
@@ -44,13 +56,19 @@ export function Study({
   course,
   skills,
   onPractice,
+  onPlan,
+  onCourseChanged,
 }: {
   course: Course
   skills: Skill[]
   onPractice: (attemptId: string) => void
+  /** Opens the Plan tab (syllabus weeks, exams, exam weights). */
+  onPlan: () => void
+  onCourseChanged: () => void
 }) {
   const api = useApi()
   const [next, setNext] = useState<NextUp | null>(null)
+  const [plan, setPlan] = useState<PlanSummary | null>(null)
   const [progress, setProgress] = useState<SkillProgress[] | null>(null)
   const [mastered, setMastered] = useState(0.95)
   const [selected, setSelected] = useState<string | null>(null)
@@ -60,8 +78,11 @@ export function Study({
 
   const load = useCallback(async () => {
     try {
-      const p = await api<{ skills: SkillProgress[]; mastered: number; next: NextUp }>(`/courses/${course.id}/progress`)
+      const p = await api<{ skills: SkillProgress[]; mastered: number; next: NextUp; plan: PlanSummary }>(
+        `/courses/${course.id}/progress?today=${localToday()}`,
+      )
       setNext(p.next)
+      setPlan(p.plan)
       setProgress(p.skills)
       setMastered(p.mastered)
     } catch (err) {
@@ -80,6 +101,20 @@ export function Study({
       onPractice((await run()).attempt.id)
     } catch (err) {
       setError((err as Error).message)
+      setBusy(null)
+    }
+  }
+
+  async function setMode(mode: StudyMode) {
+    setBusy('mode')
+    setError(null)
+    try {
+      await api(`/courses/${course.id}`, json('PATCH', { mode }))
+      onCourseChanged()
+      await load()
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
       setBusy(null)
     }
   }
@@ -104,6 +139,8 @@ export function Study({
 
   return (
     <section className="flex flex-col gap-8">
+      <ModeCard mode={plan?.mode ?? course.mode} plan={plan} busy={busy !== null} onMode={setMode} onPlan={onPlan} />
+
       <div className="flex flex-col gap-3">
         <div>
           <h2 className="font-heading text-lg font-semibold">Next up</h2>
@@ -120,7 +157,9 @@ export function Study({
         ) : next.items.length === 0 ? (
           <p className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
             {next.counts.practicable === 0
-              ? 'Nothing to practice yet. Upload an exam under Files, split it, and review its questions.'
+              ? plan?.heldBack
+                ? 'Nothing to practice in this mode yet: the questions in your bank use skills the class hasn\'t reached, or that the next exam doesn\'t cover.'
+                : 'Nothing to practice yet. Upload an exam under Files, split it, and review its questions.'
               : "You're all caught up: nothing is due and every question has been tried. Come back when a review is due, or practice anything from the bank."}
           </p>
         ) : (
@@ -194,6 +233,14 @@ export function Study({
             <p>
               <strong>{PHASE_LABEL[chosenProgress.phase]}.</strong> {PHASE_HELP[chosenProgress.phase]}
             </p>
+            {(chosenProgress.week !== null || chosenProgress.examShare !== null || !chosenProgress.inPlan) && (
+              <p className="text-muted-foreground">
+                {chosenProgress.week !== null && `Taught in week ${chosenProgress.week}. `}
+                {chosenProgress.examShare !== null && `About ${Math.round(chosenProgress.examShare * 100)}% of the exam. `}
+                {!chosenProgress.inPlan &&
+                  (plan?.mode === 'cram' ? "The next exam doesn't cover it, so cram mode leaves it out." : "The class hasn't reached it yet, so it isn't offered until then.")}
+              </p>
+            )}
             {chosenProgress.evidence > 0 && (
               <p>
                 {pct(chosenProgress.known)} sure you know it ({pct(mastered)} counts as mastered), from{' '}
@@ -259,6 +306,9 @@ function Legend() {
       </li>
       <li className="flex items-center gap-1">
         <AlertTriangle className="size-3" /> Sure but wrong last time
+      </li>
+      <li className="flex items-center gap-1">
+        <span className="inline-block size-3 rounded-sm border-2 border-dashed bg-muted opacity-50" /> Not in this mode yet
       </li>
     </ul>
   )
@@ -357,12 +407,12 @@ function SkillMap({
                 title={`${s.name}: ${PHASE_LABEL[ph]}`}
                 className={`relative flex min-h-16 flex-col justify-between gap-1 overflow-hidden rounded-md border-2 px-2 py-1.5 text-left text-xs leading-tight ${PHASE_STYLE[ph]} ${
                   selected === s.id ? 'ring-2 ring-foreground ring-offset-1' : ''
-                }`}
+                } ${p && !p.inPlan ? 'bg-muted opacity-50' : ''}`}
               >
                 {ph === 'learn' && <Crack />}
                 <span className="relative font-medium">{s.name}</span>
                 <span className="relative flex items-center gap-1 opacity-80">
-                  {p && p.evidence > 0 ? pct(p.known) : 'Not practiced'}
+                  {p && !p.inPlan && p.week !== null ? `Week ${p.week}` : p && p.evidence > 0 ? pct(p.known) : 'Not practiced'}
                   {p?.overdue && <Clock className="size-3" aria-label="Review due" />}
                   {p?.confidentMiss && <AlertTriangle className="size-3" aria-label="Sure but wrong last time" />}
                 </span>
@@ -398,7 +448,9 @@ function SkillMap({
                 <span
                   key={s.id}
                   title={s.name}
-                  className={`relative size-5 overflow-hidden rounded-sm border-2 ${PHASE_STYLE[phase(s.id)]}`}
+                  className={`relative size-5 overflow-hidden rounded-sm border-2 ${PHASE_STYLE[phase(s.id)]} ${
+                    byId.get(s.id)?.inPlan === false ? 'bg-muted opacity-30' : ''
+                  }`}
                 >
                   {phase(s.id) === 'learn' && <Crack />}
                 </span>
@@ -417,4 +469,78 @@ function summary(unit: Unit, phase: (id: string) => Phase) {
   const mastered = count('secure', 'maintain')
   const learning = count('learn')
   return `${mastered} of ${unit.skills.length} mastered${learning ? ` · ${learning} cracked` : ''}`
+}
+
+const MODES: { mode: StudyMode; label: string; help: string }[] = [
+  { mode: 'study_along', label: 'Study along', help: 'Follow the class week by week, with reviews of earlier weeks.' },
+  { mode: 'cram', label: 'Cram', help: 'Everything the next exam covers, ranked by what it\'s worth and what you still miss.' },
+]
+
+/** The study mode switch, and what the mode is doing right now. */
+function ModeCard({
+  mode,
+  plan,
+  busy,
+  onMode,
+  onPlan,
+}: {
+  mode: StudyMode
+  plan: PlanSummary | null
+  busy: boolean
+  onMode: (mode: StudyMode) => void
+  onPlan: () => void
+}) {
+  const exam = plan?.exam
+  const examLine = exam
+    ? `${exam.name} is ${exam.daysLeft === 0 ? 'today' : exam.daysLeft === 1 ? 'tomorrow' : `in ${exam.daysLeft} days (${shortDate(exam.date)})`}${
+        exam.throughWeek ? `, covering weeks 1 to ${exam.throughWeek}` : ''
+      }. Reviews are timed to land before it.`
+    : null
+
+  let status: string | null = null
+  if (plan && mode === 'study_along') {
+    const week = plan.currentWeek
+    status = !plan.hasSyllabus
+      ? 'Add your syllabus (optional) and practice follows the class week by week. Until then, every skill is open.'
+      : week
+        ? `Week ${week.week} of ${plan.weekCount}${week.title ? `: ${week.title}` : ''}.${
+            plan.heldBack ? ` ${plan.heldBack} ${plan.heldBack === 1 ? 'skill comes' : 'skills come'} later in the course.` : ''
+          }`
+        : plan.heldBack
+          ? "The first syllabus week hasn't started yet (or the weeks have no dates)."
+          : null
+  } else if (plan && mode === 'cram') {
+    status = `${exam ? '' : 'No exam date yet: add one to time reviews before it. '}${weightSourceText(plan.weightSource)}${
+      plan.heldBack ? ` ${plan.heldBack} ${plan.heldBack === 1 ? 'skill isn\'t' : 'skills aren\'t'} on the next exam.` : ''
+    }`
+  }
+
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div role="radiogroup" aria-label="Study mode" className="inline-flex rounded-lg border p-0.5">
+          {MODES.map((m) => (
+            <button
+              key={m.mode}
+              role="radio"
+              aria-checked={mode === m.mode}
+              disabled={busy}
+              onClick={() => mode !== m.mode && onMode(m.mode)}
+              className={`rounded-md px-3 py-1 text-sm font-medium ${
+                mode === m.mode ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <Button size="sm" variant="outline" onClick={onPlan}>
+          {plan?.hasSyllabus || exam ? 'Edit plan' : 'Add syllabus or exams'}
+        </Button>
+      </div>
+      <p className="text-sm text-muted-foreground">{MODES.find((m) => m.mode === mode)!.help}</p>
+      {status && <p className="text-sm">{status}</p>}
+      {examLine && <p className="text-sm">{examLine}</p>}
+    </div>
+  )
 }

@@ -34,6 +34,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
 | Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/mastery.ts`, `progress.ts` |
+| Study modes | Plain code over the course plan; the AI only reads syllabi and rubrics | Inside the API | `packages/api/src/plan.ts`, `course-docs.ts` |
 | Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
@@ -58,11 +59,18 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `GET /documents/:id` | One upload, with a file link that expires in 5 minutes |
 | `PATCH /documents/:id` | Renames an upload, sets its term, or moves it to another course (`title`, `season`, `year`, `courseId`) |
 | `DELETE /documents/:id` | Deletes one upload and its file |
-| `POST /documents/:id/extract` | Has the AI split the upload into draft questions (see below) |
+| `POST /documents/:id/extract` | Has the AI split the upload into draft questions (see below), or read a syllabus or rubric into the course plan |
+| `PUT /documents/:id/weights` | Saves a rubric's points per skill, as corrected (`weights: [{ skillId, points }]`) |
 | `GET /documents/:id/questions` | The questions found in one upload, with steps and skill tags |
 | `GET /courses` | Lists the student's courses, and the starter skill graphs on offer |
 | `POST /courses` | Creates a course (`name`, optional `starter: "cs103"`) |
 | `GET /courses/:id` | One course with its skills and their prerequisites |
+| `PATCH /courses/:id` | Renames a course or changes its study mode (`name`, `mode`: `study_along` or `cram`) |
+| `GET /courses/:id/plan` | The course plan: syllabus weeks with their skills, exams, rubric points, and the exam weights cram mode uses |
+| `PUT /courses/:id/weeks` | Saves the whole syllabus, as corrected (`weeks: [{ week, startsOn, title, topics, skillIds }]`) |
+| `POST /courses/:id/exams` | Adds an exam (`name`, `date`, optional `throughWeek`) |
+| `PATCH /exams/:id` | Edits an exam (any of the fields above) |
+| `DELETE /exams/:id` | Removes an exam |
 | `DELETE /courses/:id` | Deletes a course and its skills; its uploads and questions stay |
 | `POST /courses/:id/skills` | Adds a skill (`name`, `description`, `unit`, `layer` 1 to 6, `requires`) |
 | `GET /courses/:id/questions` | The course's question bank, optionally `?skillId=` |
@@ -83,7 +91,7 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
 | `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4); the finished attempt shows how each skill moved |
-| `GET /courses/:id/progress` | Everything the Study tab shows: mastery, phase and next review date for every skill in a course (the skill map), and what to practice next, each with its reason |
+| `GET /courses/:id/progress` | Everything the Study tab shows: the study mode and plan, mastery, phase and next review date for every skill in a course (the skill map), and what to practice next, each with its reason (`?today=YYYY-MM-DD`, the browser's date) |
 | `POST /skills/:id/practice` | Drills one skill: the bank's smallest question using it that wasn't practiced today, else a short problem the AI writes |
 
 Uploads are capped at 4 MB because Lambda limits request size. Larger files will need direct-to-S3 uploads later.
@@ -132,12 +140,26 @@ Every skill's mastery and review date are computed from the student's history, n
 
 **The skill map** (`GET /courses/:id/progress`, the Study tab) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due and a warning when the student felt sure but got a step wrong. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
 
+## Study modes
+
+Each course is studied in one of two modes, switched on the Study tab. Both build "next up" from the same bank with the same steps (unfinished, reviews, weak skills, new questions); the mode decides what's in scope and how it's ranked. The course plan behind them is on the Plan tab.
+
+**Study along** (the default) follows the class. Once the course has syllabus weeks with dates, it only practices skills from weeks that have started, and questions that use a later skill wait. New questions from the newest week come first. Without a syllabus everything is open, so the syllabus is optional.
+
+**Cram** ranks everything the next exam covers by how much it's worth times how much the student still has to learn (the exam share times one minus mastery), for weak skills and for new questions. Exam weights come from the best source there is: the newest rubric with points; else past real exams, where each exam counts equally, each question by its points and a question's points are split between its skills; else practice exams. Only reviewed questions count. When the next exam covers only some weeks ("through week 4"), skills from later weeks are left out and the shares are recomputed over the rest.
+
+**Reviews before an exam.** In both modes, the next exam pulls reviews forward. FSRS plans for the long run, so if a skill's review would land after the exam, it comes due once the gap since it was last practiced reaches 20% of the time from then to the exam (at least a day), the best gap found by Cepeda et al. (2008). With an exam in 3 weeks, that's about every 4 days.
+
+**A skill's week** is the first syllabus week that lists it. A skill no week lists takes the first week of any skill in its unit; one that still has no week is never held back, since the app can't tell when it's taught.
+
+**Reading a syllabus or rubric.** Under Files, "Read syllabus" sends the file, the course name, the term on the upload and the course's skill names to the AI (`course-docs.ts`), which lists each week (number, first class day, title, topics, the skills it teaches) and each exam (name, date, last week covered). It may add skills the course lacks, marked "AI". Reading replaces the course's weeks, and updates exams with the same name. "Read rubric" lists each part's points and the skills it tests; a part's points are split between its skills. Both are drafts the student corrects on the Plan tab. Dates are calendar dates, and "today" is the browser's local date, accepted when it's within a day of the server's.
+
 ## Data model
 
 | Table | Holds |
 | --- | --- |
 | `users` | One row per student: an internal ID and Clerk's user ID. No name or email. |
-| `courses` | A student's course, such as CS103: just a name, since one course collects exams from many terms |
+| `courses` | A student's course, such as CS103: a name, since one course collects exams from many terms, and its study mode (study along or cram) |
 | `documents` | Each upload: owner, course, kind (exam, practice exam, syllabus, rubric, other), title, term (season and year, such as Fall 2024), file location, type, size, and AI split status |
 | `skills` | One small skill in a course: name, description, unit (a part of the course, such as Logic), layer (1 is the foundation) and who added it (starter graph, AI or student) |
 | `skill_prerequisites` | "Skill A builds on skill B" pairs |
@@ -147,12 +169,16 @@ Every skill's mastery and review date are computed from the student's history, n
 | `attempts` | One try at a question by one student: stage, goal and givens notes, whether the outline is done (or was shown), confidence, and the parent attempt for a smaller problem |
 | `stage_responses` | What the student did at a stage (typed work, an outline order, a photo, a hint asked for) and the verdict and feedback |
 | `skill_evidence` | One piece of mastery evidence: a skill, the attempt and solve step, and whether the first checked try was right, half right or wrong |
+| `syllabus_weeks` | One week of a course's syllabus: number, first class day, title, topics |
+| `syllabus_week_skills` | Which skills each week teaches |
+| `course_exams` | An upcoming exam: name, date, and the last week it covers |
+| `rubric_weights` | Points per skill from a rubric upload |
 
 For now every course belongs to one student, so the question bank is private like everything else. New courses can start from a starter skill graph (CS103's has 26 skills in 6 layers, from its public topic list) that the AI and the student then grow.
 
 Files are stored in S3 under `users/<user id>/documents/<document id>`, and photos of work under `users/<user id>/attempts/<attempt id>/<response id>`. The original file name is never part of the path. Deleting a user deletes their courses, skills, documents, questions and attempts (database cascade) and their whole S3 folder. Deleting an attempt, a question or a document also deletes the photos of work that belong to it.
 
-Mastery and review dates aren't stored; they're computed from `skill_evidence` and finished attempts. Still to come: syllabus weeks and exam weights. Each table arrives with the milestone that uses it.
+Mastery and review dates aren't stored; they're computed from `skill_evidence` and finished attempts. Exam weights from past exams aren't stored either; they're computed from the reviewed questions' points and skills. Each table arrives with the milestone that uses it.
 
 ### Changing the schema
 
@@ -166,7 +192,7 @@ Mastery and review dates aren't stored; they're computed from `skill_evidence` a
 2. **Question bank** (done): AI splits uploaded exams into questions, solution steps and skills, which you review.
 3. **Solving flow** (done): five stages per question (unpack, outline, set up, solve, check), with step-level feedback, hints, exact automata checks and smaller problems.
 4. **Mastery and reviews** (done): per-skill mastery, spaced reviews per skill, "next up" picks, the skill map.
-5. **Modes:** cram mode (ranked by exam weight) and study-along mode (from a syllabus).
+5. **Modes** (done): cram mode (ranked by exam weight) and study-along mode (from a syllabus), with reviews timed to the next exam.
 6. **Engagement:** exam readiness estimate, "crack repaired" moments, reminders without penalties.
 
 ### Backlog

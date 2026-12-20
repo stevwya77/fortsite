@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
 import { Documents } from '@/components/documents'
+import { Plan } from '@/components/plan'
 import { Practice } from '@/components/practice'
 import { Study } from '@/components/progress'
 import { inputClass } from '@/components/form'
@@ -11,6 +12,7 @@ import { json, useApi, type Course, type Skill, type Starter } from '@/lib/api'
 
 type View =
   | { name: 'study' }
+  | { name: 'plan' }
   | { name: 'files' }
   | { name: 'bank' }
   | { name: 'skills' }
@@ -78,6 +80,7 @@ export function Workspace() {
 
   const tabs: { name: View['name']; label: string }[] = [
     { name: 'study', label: 'Study' },
+    { name: 'plan', label: 'Plan' },
     { name: 'files', label: 'Files' },
     { name: 'bank', label: 'Question bank' },
     { name: 'skills', label: `Skills (${skills.length})` },
@@ -127,13 +130,21 @@ export function Workspace() {
       {error && <p className="text-sm text-destructive">{error}</p>}
 
       {view.name === 'study' && (
-        <Study course={course} skills={skills} onPractice={(attemptId) => setView({ name: 'practice', attemptId, from: 'study' })} />
+        <Study
+          course={course}
+          skills={skills}
+          onPractice={(attemptId) => setView({ name: 'practice', attemptId, from: 'study' })}
+          onPlan={() => setView({ name: 'plan' })}
+          onCourseChanged={loadCourses}
+        />
       )}
+      {view.name === 'plan' && <Plan course={course} skills={skills} onFiles={() => setView({ name: 'files' })} />}
       {view.name === 'files' && (
         <Documents
           course={course}
           courses={courses}
           onReview={(documentId) => setView({ name: 'review', documentId })}
+          onPlan={() => setView({ name: 'plan' })}
           onSkillsChanged={loadSkills}
         />
       )}

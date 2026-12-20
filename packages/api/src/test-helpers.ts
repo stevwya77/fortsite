@@ -1,6 +1,7 @@
 import { createApp } from "./app";
 import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
+import type { CourseDocInput, ExtractedRubric, ExtractedSyllabus } from "./course-docs";
 import type { ExtractedExam, ExtractInput, QuestionExtractor } from "./extract";
 import type { FileStorage } from "./storage";
 import type { Feedback, PracticeProblem, Tutor } from "./tutor";
@@ -20,12 +21,28 @@ const TOKENS: Record<string, string> = {
 export type FakeExtractor = QuestionExtractor & {
   calls: ExtractInput[];
   next: ExtractedExam | Error | (ExtractedExam | Error)[];
+  docCalls: CourseDocInput[];
+  syllabus: ExtractedSyllabus | Error;
+  rubric: ExtractedRubric | Error;
 };
 
 export function fakeExtractor(): FakeExtractor {
   const fake: FakeExtractor = {
     calls: [],
     next: { questions: [], newSkills: [] },
+    docCalls: [],
+    syllabus: { weeks: [], exams: [], newSkills: [] },
+    rubric: { examName: null, items: [] },
+    async readSyllabus(input) {
+      fake.docCalls.push(input);
+      if (fake.syllabus instanceof Error) throw fake.syllabus;
+      return fake.syllabus;
+    },
+    async readRubric(input) {
+      fake.docCalls.push(input);
+      if (fake.rubric instanceof Error) throw fake.rubric;
+      return fake.rubric;
+    },
     async extract(input, save) {
       fake.calls.push(input);
       for (const part of Array.isArray(fake.next) ? fake.next : [fake.next]) {

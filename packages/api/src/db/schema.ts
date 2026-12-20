@@ -1,6 +1,7 @@
 import {
   type AnyPgColumn,
   boolean,
+  date,
   index,
   integer,
   pgEnum,
@@ -16,7 +17,8 @@ import {
 // Milestone 1: users and documents. Milestone 2: the question bank (courses,
 // skills, questions, steps). Milestone 3: practice attempts and what the
 // student did at each stage. Milestone 4: skill evidence, from which mastery
-// and the review schedule are computed (src/mastery.ts).
+// and the review schedule are computed (src/mastery.ts). Milestone 5: study
+// modes, with the syllabus's weeks, exam dates and rubric weights.
 // For now every course belongs to one student and is private to them.
 
 // One row per student. Name and email stay with the sign-in provider (Clerk);
@@ -27,6 +29,10 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+// How the student studies a course. Study-along follows the syllabus week by
+// week; cram ranks the whole bank by what the next exam is worth.
+export const studyMode = pgEnum("study_mode", ["study_along", "cram"]);
+
 // A course a student studies, such as Stanford CS103. Owns its skill graph.
 export const courses = pgTable(
   "courses",
@@ -36,6 +42,7 @@ export const courses = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "cascade" }),
     name: text("name").notNull(),
+    mode: studyMode("mode").notNull().default("study_along"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("courses_owner_idx").on(t.ownerId)],
@@ -301,6 +308,72 @@ export const skillEvidence = pgTable(
   ],
 );
 
+// One week of the course's syllabus, for study-along mode. Read from an
+// uploaded syllabus by the AI, then corrected by the student.
+export const syllabusWeeks = pgTable(
+  "syllabus_weeks",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    courseId: uuid("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    week: integer("week").notNull(),
+    // The week's first class day. The week counts as taught from then on.
+    startsOn: date("starts_on", { mode: "string" }),
+    title: text("title").notNull().default(""),
+    topics: text("topics").notNull().default(""),
+  },
+  (t) => [unique("syllabus_weeks_course_week_unique").on(t.courseId, t.week)],
+);
+
+// Which skills each syllabus week teaches.
+export const syllabusWeekSkills = pgTable(
+  "syllabus_week_skills",
+  {
+    weekId: uuid("week_id")
+      .notNull()
+      .references(() => syllabusWeeks.id, { onDelete: "cascade" }),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+  },
+  (t) => [primaryKey({ columns: [t.weekId, t.skillId] })],
+);
+
+// An upcoming exam, from the syllabus or added by the student. The next one
+// sets cram mode's deadline and pulls reviews forward to land before it.
+export const courseExams = pgTable(
+  "course_exams",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    courseId: uuid("course_id")
+      .notNull()
+      .references(() => courses.id, { onDelete: "cascade" }),
+    name: text("name").notNull(),
+    date: date("date", { mode: "string" }).notNull(),
+    // The last syllabus week the exam covers. Null means everything so far.
+    throughWeek: integer("through_week"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("course_exams_course_idx").on(t.courseId, t.date)],
+);
+
+// Points per skill from an uploaded grading rubric or point breakdown, read by
+// the AI and corrected by the student. Cram mode ranks skills by these first.
+export const rubricWeights = pgTable(
+  "rubric_weights",
+  {
+    documentId: uuid("document_id")
+      .notNull()
+      .references(() => documents.id, { onDelete: "cascade" }),
+    skillId: uuid("skill_id")
+      .notNull()
+      .references(() => skills.id, { onDelete: "cascade" }),
+    points: real("points").notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.documentId, t.skillId] })],
+);
+
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Course = typeof courses.$inferSelect;
@@ -310,3 +383,5 @@ export type Step = typeof steps.$inferSelect;
 export type Attempt = typeof attempts.$inferSelect;
 export type StageResponse = typeof stageResponses.$inferSelect;
 export type SkillEvidence = typeof skillEvidence.$inferSelect;
+export type SyllabusWeek = typeof syllabusWeeks.$inferSelect;
+export type CourseExam = typeof courseExams.$inferSelect;
