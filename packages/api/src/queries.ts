@@ -134,6 +134,19 @@ export async function insertSteps(db: Db, entries: { questionId: string; lines: 
 
 /** Skill names compare without case or extra spaces. */
 export const normalizeName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * A question label reduced to its numbers and letters, so the same question
+ * matches however a split writes it: "1.i", "1i", "1(i)" and "Question 1 i"
+ * are all "1.i". Digit runs stay apart, so "1.1" and "11" don't match.
+ * A label with no letters or digits falls back to its trimmed lowercase text.
+ */
+export function labelKey(label: string) {
+  const parts = label.toLowerCase().match(/\d+|[a-z]+/g) ?? [];
+  if (parts.length > 1 && /^(q|question|problem|exercise|part)$/.test(parts[0]!)) parts.shift();
+  return parts.join(".") || normalizeName(label);
+}
+
 const clampLayer = (layer: number) => Math.min(6, Math.max(1, Math.round(layer) || 1));
 
 export type NewSkill = { name: string; description: string; layer: number; unit: string; requires: string[] };

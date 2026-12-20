@@ -3,6 +3,7 @@ import { sql } from "drizzle-orm";
 import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
 import { ExtractionError, type ExtractedExam } from "./extract";
+import { labelKey } from "./queries";
 import { STARTER_GRAPHS } from "./starter-skills";
 import { body, fakeExtractor, pdf, setup } from "./test-helpers";
 
@@ -134,6 +135,14 @@ describe("courses and skills", () => {
 });
 
 describe("splitting a document into questions", () => {
+  test("question labels match however they're written, but different numbers stay apart", () => {
+    for (const label of ["1.i", "1i", "1(i)", "1 (i)", "Question 1 i", "Q1.i", " 1.I "]) expect(labelKey(label)).toBe("1.i");
+    expect(labelKey("1.1")).not.toBe(labelKey("11"));
+    expect(labelKey("2a")).not.toBe(labelKey("2b"));
+    expect(labelKey("Problem")).toBe("problem");
+    expect(labelKey("**")).toBe("**");
+  });
+
   test("saves draft questions, steps, decoys and skill tags", async () => {
     const extractor = fakeExtractor();
     extractor.next = exam;
@@ -207,6 +216,28 @@ describe("splitting a document into questions", () => {
     expect(second.questions.map((q: any) => q.label)).toEqual(["1", "2a"]);
     expect(second.questions[0]).toMatchObject({ id: q1.id, prompt: "Corrected prompt", status: "reviewed" });
     expect(second.questions[1].id).not.toBe(first.questions[1].id);
+  });
+
+  test("running it again doesn't add a question that's already there under a differently written label", async () => {
+    const extractor = fakeExtractor();
+    extractor.next = exam;
+    const ctx = setup(db, { extractor });
+    const { document } = await courseWithExam(ctx);
+    await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    const first = await body(await ctx.send("token-alex", "GET", `/documents/${document.id}/questions`));
+    // The student reviews 2a and writes its label the way the exam does.
+    const q2 = first.questions[1];
+    await ctx.send("token-alex", "PUT", `/questions/${q2.id}`, {
+      label: "Question 2(a)",
+      prompt: q2.prompt,
+      status: "reviewed",
+      steps: [{ outline: "My outline", work: "", isDecoy: false, skillIds: [] }],
+    });
+
+    // The next split names it "2a" again; that isn't a new question.
+    await ctx.send("token-alex", "POST", `/documents/${document.id}/extract`);
+    const second = await body(await ctx.send("token-alex", "GET", `/documents/${document.id}/questions`));
+    expect(second.questions.map((q: any) => q.label).sort()).toEqual(["1", "Question 2(a)"]);
   });
 
   test("saves each batch as it finishes, and a later run finishes what a failed one left", async () => {
