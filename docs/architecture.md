@@ -83,6 +83,7 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `GET /questions/:id/attempts` | Past attempts at one question |
 | `GET /attempts/:id` | One attempt: the question, the shuffled outline lines, the student's notes, work and feedback |
 | `DELETE /attempts/:id` | Deletes an attempt, its smaller problems and their photos |
+| `POST /attempts/:id/unit` | Before stage 1: checks which units the question uses (`units`), one try |
 | `POST /attempts/:id/unpack` | Stage 1: saves the goal and givens (`goal`, `givens`) and checks them |
 | `POST /attempts/:id/stage` | Moves to another stage (`stage`) |
 | `POST /attempts/:id/outline` | Stage 2: checks an outline order (`stepIds`) |
@@ -111,6 +112,8 @@ Splitting again replaces the drafts but keeps reviewed questions and AI-written 
 ## Solving a question
 
 A student practices a reviewed question from the bank. Each try is an **attempt**, and it moves through five stages. Everything the student does at a stage, and the feedback they get, is saved as a **stage response**.
+
+Before stage 1, a quick **unit step** asks which units of the course the question uses, including earlier units it builds on. The student checks off units from the course's list (every unit its skills use, foundations first), and code checks the pick against the units of the skills on the question's real steps, no AI. There's one try: the feedback names the right units at once, then the student moves on. The question's topic label stays hidden until then, since it often names the unit. The step is skipped for smaller problems and skill drills (the skill is already named), for questions whose skills have no unit, and in a course with only one unit. It isn't mastery evidence. The attempt's `unit_pending` flag holds the student at this step until they answer; attempts from before the step existed have it off.
 
 1. **Unpack.** The student types the goal and the givens. The AI checks that the goal is right and nothing given is missing. Both notes stay pinned at the side from then on.
 2. **Outline.** The real outline lines are shuffled into a bank. Decoys fade in: the first time a student orders a question's outline, the bank holds only the real steps; once they've seen the right order on an earlier attempt (put it together or revealed it), new attempts mix in the decoys. The attempt stores this in `with_decoys`, so its bank never changes midway. The student taps lines into their outline and drags them into order. Code checks the order, no AI: the first wrong try says how many lines are in place, the second marks which ones, the third also marks lines that don't belong. The student can choose to see the outline instead, which is recorded.
@@ -166,7 +169,7 @@ Each course is studied in one of two modes, switched on the Study tab. Both buil
 | `questions` | One question from an upload, or a practice problem the AI wrote: number, text (Markdown with LaTeX), points, topic, draft or reviewed, and an exact answer key for DFA, NFA and regex answers |
 | `steps` | One line of a question's solution, in order: outline line and full work. Decoy lines are steps marked `is_decoy`. |
 | `step_skills` | Which skills each step uses |
-| `attempts` | One try at a question by one student: stage, goal and givens notes, whether the outline is done (or was shown), confidence, and the parent attempt for a smaller problem |
+| `attempts` | One try at a question by one student: stage, whether the unit step is still to answer, goal and givens notes, whether the outline is done (or was shown), confidence, and the parent attempt for a smaller problem |
 | `stage_responses` | What the student did at a stage (typed work, an outline order, a photo, a hint asked for) and the verdict and feedback |
 | `skill_evidence` | One piece of mastery evidence: a skill, the attempt and solve step, and whether the first checked try was right, half right or wrong |
 | `syllabus_weeks` | One week of a course's syllabus: number, first class day, title, topics |

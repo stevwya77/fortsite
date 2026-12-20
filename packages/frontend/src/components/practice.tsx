@@ -20,6 +20,7 @@ import { whenDue } from '@/lib/utils'
 import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type Verdict } from '@/lib/api'
 
 const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
+  { id: 'unit', label: 'Unit', blurb: 'Before you start: which units does this question use? Check every one, including earlier units it builds on.' },
   { id: 'unpack', label: 'Unpack', blurb: 'In your own words: what is the question asking for, and what does it give you?' },
   { id: 'outline', label: 'Outline', blurb: 'Build the plan before doing any math.' },
   { id: 'setup', label: 'Set up', blurb: 'Plug the givens into the plan: values into formulas, or for a proof, the assumptions and definitions written out.' },
@@ -78,8 +79,10 @@ export function Practice({
 
   const addResponse = (r: StageResponse) => setView((v) => v && { ...v, responses: [...v.responses, r] })
   const canEnter = (stage: Stage) =>
-    stage === 'unpack' ||
-    (!!attempt.goalNote && !!attempt.givensNote && (stage === 'outline' || attempt.outlineDone))
+    stage === 'unit'
+      ? !!view.unit
+      : !attempt.unitPending &&
+        (stage === 'unpack' || (!!attempt.goalNote && !!attempt.givensNote && (stage === 'outline' || attempt.outlineDone)))
   const openChild = view.children.find((c) => !c.finishedAt)
 
   return (
@@ -115,7 +118,8 @@ export function Practice({
         <p className="text-xs text-muted-foreground">
           Question {question.label}
           {question.points !== null && ` · ${question.points} points`}
-          {question.topic && ` · ${question.topic}`}
+          {/* The topic would give away the unit step's answer. */}
+          {question.topic && !attempt.unitPending && ` · ${question.topic}`}
           {question.origin === 'practice' && ' · written by the AI'}
         </p>
         <RichText text={question.prompt} />
@@ -134,7 +138,7 @@ export function Practice({
 
       {!finished && (
         <nav className="flex flex-wrap gap-1" aria-label="Stages">
-          {STAGES.map((s, i) => {
+          {STAGES.filter((s) => s.id !== 'unit' || view.unit).map((s) => {
             const current = attempt.stage === s.id
             const enabled = canEnter(s.id)
             return (
@@ -147,7 +151,7 @@ export function Practice({
                   current ? 'border-foreground bg-foreground text-background' : enabled ? 'hover:bg-muted' : 'opacity-40'
                 }`}
               >
-                <span className="text-xs">{i + 1}</span> {s.label}
+                {s.id !== 'unit' && <span className="text-xs">{STAGES.indexOf(s)}</span>} {s.label}
               </button>
             )
           })}
@@ -169,6 +173,9 @@ export function Practice({
                     ? ' Some lines in the bank don’t belong.'
                     : ' Every line in the bank belongs. Next time, some decoys will be mixed in.')}
               </p>
+              {attempt.stage === 'unit' && view.unit && (
+                <UnitStage view={view} unit={view.unit} onChanged={setView} onNext={() => goTo('unpack')} />
+              )}
               {attempt.stage === 'unpack' && (
                 <UnpackStage view={view} onResponse={addResponse} onSaved={load} onNext={() => goTo('outline')} />
               )}
@@ -224,6 +231,97 @@ function PinnedNotes({ view }: { view: AttemptView }) {
         </div>
       )}
     </aside>
+  )
+}
+
+/**
+ * Before stage 1: check off which units the question uses. Checked at once
+ * by code; one try, then the right units are shown.
+ */
+function UnitStage({
+  view,
+  unit,
+  onChanged,
+  onNext,
+}: {
+  view: AttemptView
+  unit: NonNullable<AttemptView['unit']>
+  onChanged: (v: AttemptView) => void
+  onNext: () => void
+}) {
+  const api = useApi()
+  const [picked, setPicked] = useState<string[]>(unit.picked ?? [])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const answer = unit.answer
+  const toggle = (u: string) => setPicked((p) => (p.includes(u) ? p.filter((x) => x !== u) : [...p, u]))
+
+  async function check() {
+    setBusy(true)
+    setError(null)
+    try {
+      const res = await api<{ view: AttemptView }>(`/attempts/${view.attempt.id}/unit`, json('POST', { units: picked }))
+      onChanged(res.view)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <ul className="grid gap-2 sm:grid-cols-2">
+        {unit.choices.map((u) => {
+          const on = picked.includes(u)
+          const inAnswer = answer?.includes(u)
+          const mark = !answer ? null : on ? (inAnswer ? 'right' : 'wrong') : inAnswer ? 'missed' : null
+          return (
+            <li key={u}>
+              <label
+                className={`flex h-full items-center gap-2 rounded-md border p-2 text-sm ${
+                  answer ? '' : 'cursor-pointer hover:bg-muted'
+                } ${
+                  mark === 'right'
+                    ? 'border-green-600 bg-green-50 dark:bg-green-950/40'
+                    : mark === 'wrong'
+                      ? 'border-destructive bg-destructive/5'
+                      : mark === 'missed'
+                        ? 'border-dashed border-green-600'
+                        : on
+                          ? 'border-foreground'
+                          : ''
+                }`}
+              >
+                <input type="checkbox" className="size-4" checked={on} disabled={!!answer || busy} onChange={() => toggle(u)} />
+                <span className="flex-1">{u}</span>
+                {mark === 'right' && <Check className="size-4 text-green-700" aria-label="Right" />}
+                {mark === 'wrong' && <X className="size-4 text-destructive" aria-label="Not part of it" />}
+                {mark === 'missed' && <span className="text-xs text-green-700">also this one</span>}
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+      {error && <p className="text-sm text-destructive">{error}</p>}
+      {answer ? (
+        <>
+          {unit.verdict && (
+            <div className={`flex flex-col gap-1 rounded-md border p-2 text-sm ${VERDICT_STYLE[unit.verdict]}`}>
+              <p className="text-xs font-medium">{VERDICT_LABEL[unit.verdict]}</p>
+              <p>{unit.feedback}</p>
+            </div>
+          )}
+          <NextButton onClick={onNext}>Next: unpack</NextButton>
+        </>
+      ) : (
+        <div>
+          <Button disabled={busy || !picked.length} onClick={check}>
+            {busy ? 'Checking…' : 'Check my units'}
+          </Button>
+        </div>
+      )}
+    </div>
   )
 }
 

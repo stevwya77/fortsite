@@ -109,7 +109,7 @@ export type Question = {
 /** Answers code can check exactly. */
 export type AnswerKind = 'none' | 'dfa' | 'nfa' | 'regex'
 
-export type Stage = 'unpack' | 'outline' | 'setup' | 'solve' | 'check' | 'done'
+export type Stage = 'unit' | 'unpack' | 'outline' | 'setup' | 'solve' | 'check' | 'done'
 export type Verdict = 'correct' | 'partly' | 'incorrect' | 'unchecked'
 
 /** One thing the student did at a stage, and the feedback on it. */
@@ -132,6 +132,8 @@ export type AttemptView = {
   attempt: {
     id: string
     stage: Stage
+    /** The unit step still has to be answered before stage 1. */
+    unitPending: boolean
     depth: number
     parentAttemptId: string | null
     parentStep: number | null
@@ -157,6 +159,18 @@ export type AttemptView = {
     answerKind: AnswerKind
     stepCount: number
   }
+  /**
+   * The unit step: which of the course's units the question uses. The
+   * right units arrive only after the student's one try. Null when the attempt
+   * has no unit step (a smaller problem, a drill, or no units to pick from).
+   */
+  unit: {
+    choices: string[]
+    picked: string[] | null
+    answer: string[] | null
+    verdict: Verdict | null
+    feedback: string | null
+  } | null
   outlineBank: { id: string; outline: string }[]
   outline: { outline: string; skills: { id: string; name: string }[] }[] | null
   responses: StageResponse[]
