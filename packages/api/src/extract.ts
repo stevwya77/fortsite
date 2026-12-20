@@ -38,13 +38,19 @@ const ExtractedExamSchema = z.object({
       prompt: z.string().describe("The full question text in Markdown, with math in LaTeX between $ signs."),
       points: z.number().nullable().describe("Points the question is worth, or null if not shown."),
       topic: z.string().nullable().describe("A short topic name, such as \"Induction\" or \"DFAs\"."),
-      steps: z.array(
-        z.object({
-          outline: z.string().describe("One short outline line for this step, at most about 20 words."),
-          work: z.string().describe("The full work for this step, in Markdown with LaTeX."),
-          skills: z.array(z.string()).describe("Names of the skills this step uses."),
-        }),
-      ),
+      steps: z
+        .array(
+          z.object({
+            outline: z
+              .string()
+              .describe(
+                "One concrete instruction for this single step, at most about 20 words, naming the move and what it acts on without its result.",
+              ),
+            work: z.string().describe("The full work for this step only, in Markdown with LaTeX."),
+            skills: z.array(z.string()).describe("Names of the skills this step uses."),
+          }),
+        )
+        .describe("Every step needed to solve the question, in order, one action per step."),
       decoys: z
         .array(z.string())
         .describe("Two or three plausible but wrong outline lines, reflecting common mistakes."),
@@ -89,12 +95,20 @@ The app breaks each question into its solution steps and tags each step with the
 
 For each question in the document:
 - Copy the question text faithfully. Treat each lettered part (a, b, c) as its own question with its own label, and repeat any shared setup text in each part so it stands alone.
-- Write the solution as 2 to 8 steps. If the document includes a solution, follow it; otherwise write a correct solution yourself. Each step has a short outline line that names the move without giving away the details, and the full work.
+- Write the solution as a detailed outline: every step a student would need to take to solve it, in order, one action per step. If the document includes a solution, follow it; otherwise write a correct solution yourself. See "Outline steps" below.
 - Tag each step with 1 to 3 skills. Reuse the course's existing skills whenever one fits, using its exact name. Only add a new skill when no existing one fits; keep new skills small and reusable across questions, not specific to one question.
-- Write 2 or 3 decoy outline lines: moves a student might plausibly but wrongly try.
+- Write 2 or 3 decoy outline lines: moves a student might plausibly but wrongly try. Make them as concrete as the real lines, so they can't be spotted by being vaguer.
 - If the question asks for a DFA, NFA or regular expression, also give it as exactAnswer so the app can check students' answers exactly. Otherwise use kind "none" and an empty key. Formats:
   - DFA or NFA: one fact per line: "alphabet: a b", "start: q0", "accept: q1 q2", then one move per line like "q0 a -> q1" (several symbols: "q0 a, b -> q1"; NFA empty moves: "q0 ε -> q1"). A DFA needs exactly one move per state and symbol.
   - Regex: first line "alphabet: a b", second line the regex using ∪ for union, * + ? after a part, parentheses, ε, Ø, and Σ for any symbol.
+
+Outline steps:
+- Include everything a student has to do, not just the main idea: stating exactly what must be shown, choosing the method, naming variables or objects, writing out each definition used, each assumption, each case, each calculation or construction move, checking it, and stating the conclusion or final answer.
+- One action per step. If a step's work does two things (for example, assume something and then unfold a definition), split it into two steps. Most questions need 5 to 12 steps; a long proof or construction can need more, and a one-line question can need fewer. Never stop at two or three broad steps for a question that takes more work than that.
+- Each outline line is one concrete instruction, at most about 20 words, that names the specific move and what it acts on in this question, so a student reading it knows exactly what to do next. Name the definition, technique or objects involved. Don't state the step's result (the value, expression or conclusion it reaches); that goes in the work.
+  - Too vague: "Use the definition", "Set up the proof", "Simplify", "Build the automaton", "Finish the proof".
+  - Concrete: "Write $n$ as $2k + 1$ using the definition of odd", "Assume $P(k)$ holds for an arbitrary $k \\ge 1$", "Expand $(2k + 1)^2$ and factor out a 2", "Give each state a transition on $b$".
+- Each step's work shows only that step, in full, so the steps read in order are a complete solution.
 
 Rules:
 - Never copy a person's name, student ID, email or signature into your output. If the document is a student's graded work, ignore their answers and marks; extract only the questions.
