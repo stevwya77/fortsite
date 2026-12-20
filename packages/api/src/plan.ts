@@ -262,6 +262,11 @@ export type StudyPlan = {
   /** Cram only: each skill's share of the exam. */
   weights: Map<string, number> | null;
   weightSource: WeightSource | null;
+  /** The skills the next exam covers (by its last week), or null for all of them. Any mode. */
+  examScope: Set<string> | null;
+  /** Each covered skill's share of the next exam, in any mode, for the readiness estimate. Null without a source. */
+  examWeights: Map<string, number> | null;
+  examWeightSource: WeightSource | null;
 };
 
 /**
@@ -284,25 +289,25 @@ export async function studyPlan(
   const now = currentWeek(weeks, today);
   const dated = weeks.some((w) => w.startsOn);
 
+  const examScope = exam?.throughWeek
+    ? new Set(skillList.filter((s) => (weekOf.get(s.id) ?? 0) <= exam.throughWeek!).map((s) => s.id))
+    : null;
+  // Shares are renormalized over what this exam covers.
+  const found = await examWeights(db, userId, course.id);
+  const scopedWeights = found
+    ? normalize(new Map([...found.weights].filter(([id]) => !examScope || examScope.has(id))))
+    : null;
+
   let allowed: Set<string> | null = null;
-  let weights: Map<string, number> | null = null;
-  let weightSource: WeightSource | null = null;
   if (course.mode === "study_along") {
     if (dated) {
       const reached = now?.week ?? 0;
       allowed = new Set(skillList.filter((s) => (weekOf.get(s.id) ?? 0) <= reached).map((s) => s.id));
     }
   } else {
-    if (exam?.throughWeek) {
-      allowed = new Set(skillList.filter((s) => (weekOf.get(s.id) ?? 0) <= exam.throughWeek!).map((s) => s.id));
-    }
-    const found = await examWeights(db, userId, course.id);
-    if (found) {
-      weightSource = found.source;
-      // Shares are renormalized over what this exam covers.
-      weights = normalize(new Map([...found.weights].filter(([id]) => !allowed || allowed.has(id))));
-    }
+    allowed = examScope;
   }
+  const cram = course.mode === "cram";
   return {
     mode: course.mode,
     today,
@@ -312,8 +317,11 @@ export async function studyPlan(
     weekCount: weeks.length,
     weekOf,
     allowed,
-    weights,
-    weightSource,
+    weights: cram ? scopedWeights : null,
+    weightSource: cram ? (found?.source ?? null) : null,
+    examScope,
+    examWeights: scopedWeights?.size ? scopedWeights : null,
+    examWeightSource: scopedWeights?.size ? found!.source : null,
   };
 }
 

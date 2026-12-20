@@ -152,3 +152,25 @@
   overflow-x: auto;
   overflow-y: hidden;
 }
+
+/* A crack closing up, for a skill that just reached mastery. */
+@keyframes crack-close {
+  from {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  to {
+    stroke-dashoffset: 48;
+    opacity: 0;
+  }
+}
+.crack-close {
+  stroke-dasharray: 48;
+  animation: crack-close 1.2s ease-in 0.5s forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .crack-close {
+    animation: none;
+    opacity: 0;
+  }
+}

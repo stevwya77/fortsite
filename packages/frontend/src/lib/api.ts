@@ -178,6 +178,8 @@ export type AttemptView = {
   tutorAvailable: boolean
   /** Once finished: how mastery of each skill used moved, and when it's next reviewed. */
   skillResults: SkillResult[] | null
+  /** Once finished: specific notes on how it went, and the readiness estimate before and after. */
+  reflection: Reflection | null
   /** Only when starting a drill: the AI wrote this problem just now. */
   generated?: boolean
 }
@@ -191,7 +193,39 @@ export type SkillResult = {
   phase: Phase
   /** Mastered for the first time (or again) with this attempt. */
   mastered: boolean
+  /** A crack repaired: it was being learned (or had slipped) before this attempt. */
+  repaired: boolean
+  /** It had been mastered before, slipped, and is back. */
+  again: boolean
+  /** Checked steps that used it, all time. */
+  steps: number
   due: string | null
+}
+
+export type Reflection = {
+  /** Specific sentences about this attempt, compared with the student's own history. May be empty. */
+  highlights: string[]
+  readiness: { before: number; after: number; exam: string | null; basis: ReadinessBasis } | null
+}
+
+/** weights: from a rubric or past exams. equal: every practicable skill counts the same. */
+export type ReadinessBasis = 'weights' | 'equal'
+
+export type Readiness = {
+  /** Expected share of the exam's points, 0 to 1. */
+  score: number
+  basis: ReadinessBasis
+  skillCount: number
+  practiced: number
+  units: { unit: string; share: number; score: number }[]
+  gains: { skillId: string; name: string; share: number; chance: number }[]
+  weekAgo: number | null
+}
+
+export type Reminder = {
+  due: number
+  waitingDays: number
+  next: { at: string; count: number } | null
 }
 
 /** Learn until mastered; Secure while the memory is young; Maintain once it lasts. */
@@ -219,6 +253,10 @@ export type SkillProgress = {
   inPlan: boolean
   /** Cram mode: its share of the next exam, 0 to 1. */
   examShare: number | null
+  /** When it last crossed into mastery. */
+  masteredAt: string | null
+  /** Crossed into mastery in the last 7 days and still there. */
+  repairedThisWeek: boolean
 }
 
 export type NextItem = {
