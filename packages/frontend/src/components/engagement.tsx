@@ -1,14 +1,13 @@
 import { CalendarPlus } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { whenDue } from '@/lib/utils'
+import { localDate, pct, plural, whenDue } from '@/lib/utils'
 import type { PlanSummary, Readiness, ReadinessBasis, Reflection, Reminder, SkillResult } from '@/lib/api'
 
 // Milestone 6: the exam readiness estimate, "crack repaired" moments, specific
 // feedback and review reminders. Every number shown here moves only with
 // learning: no points for activity, no streaks, nothing ranked against others.
 
-const pct = (n: number) => `${Math.round(n * 100)}%`
-const points = (n: number) => `${n} ${n === 1 ? 'point' : 'points'}`
+const points = (n: number) => plural(n, 'point')
 
 function basisText(basis: ReadinessBasis) {
   return basis === 'weights'
@@ -110,12 +109,11 @@ export function ReadinessCard({
 /** An all-day calendar event for the next reviews, as an .ics file the student saves themselves. */
 function calendarFile(courseName: string, courseId: string, next: NonNullable<Reminder['next']>) {
   const day = new Date(next.at)
-  const ymd = (d: Date) =>
-    `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`
+  const ymd = (d: Date) => localDate(d).replaceAll('-', '')
   const after = new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)
   const text = (s: string) => s.replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\n/g, '\\n')
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '')
-  const skills = `${next.count} ${next.count === 1 ? 'skill comes' : 'skills come'} due for review`
+  const skills = `${plural(next.count, 'skill comes', 'skills come')} due for review`
   return [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
@@ -167,16 +165,15 @@ export function ReviewReminder({
       <div className="min-w-0 flex-1">
         {reminder.due > 0 && (
           <p>
-            {reminder.due} {reminder.due === 1 ? 'review is' : 'reviews are'} ready.{' '}
+            {plural(reminder.due, 'review is', 'reviews are')} ready.{' '}
             {reminder.waitingDays > 0
-              ? `The oldest has waited ${reminder.waitingDays} ${reminder.waitingDays === 1 ? 'day' : 'days'}, and that's fine: each review is scheduled again from the day you do it, so nothing is lost, and there's no need to clear them all at once.`
+              ? `The oldest has waited ${plural(reminder.waitingDays, 'day')}, and that's fine: each review is scheduled again from the day you do it, so nothing is lost, and there's no need to clear them all at once.`
               : 'Do as many as suit you today; the longest-waiting come first.'}
           </p>
         )}
         {reminder.next && (
           <p className={reminder.due ? 'mt-1 text-muted-foreground' : ''}>
-            Next reviews: {whenDue(reminder.next.at)} ({reminder.next.count}{' '}
-            {reminder.next.count === 1 ? 'skill' : 'skills'}).
+            Next reviews: {whenDue(reminder.next.at)} ({plural(reminder.next.count, 'skill')}).
           </p>
         )}
       </div>
@@ -230,7 +227,7 @@ export function RepairedCracks({
             </p>
             <p>
               {r.before === null ? 'From nothing' : `From ${pct(r.before)}`} to {pct(r.after)} sure you know it, over{' '}
-              {r.steps} checked {r.steps === 1 ? 'step' : 'steps'}.
+              {plural(r.steps, 'checked step')}.
               {r.due && ` First review ${whenDue(r.due)}.`}
             </p>
             {fromSmaller && focusSkill === r.name && (

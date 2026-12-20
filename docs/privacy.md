@@ -18,7 +18,7 @@ This page describes how the app is built today. It is a design commitment, not a
 | Mastery evidence (how each checked step went, per skill) | App database (`skill_evidence`) | The student only |
 | Course plan: syllabus weeks, exam dates, rubric points, study mode | App database (`syllabus_weeks`, `course_exams`, `rubric_weights`, `courses`) | The student only |
 
-Mastery estimates and review dates are computed from that evidence when the student asks for them, and are never stored separately, so deleting an attempt or the account removes them too. They're private to the student, never shown to others, never ranked against other students, and never sent to the AI.
+Mastery estimates, review dates, the exam readiness estimate and the feedback notes on finished questions are computed from that evidence and the student's attempts when the student asks for them, and are never stored separately, so deleting an attempt or the account removes them too. They're private to the student, never shown to others, never ranked against other students, and never sent to the AI.
 
 ## Rules the code follows
 
@@ -32,6 +32,7 @@ Mastery estimates and review dates are computed from that evidence when the stud
 - **Only what's needed goes to the AI.** Splitting an exam sends the AI the file itself, the course name and the course's skill names. Reading a syllabus or rubric sends the same, plus the term on the upload; the AI is told to leave out staff names and contact details. Checking work or giving a hint sends the question, its stored solution, the student's typed notes and work, and the photo of work if there is one. No user ID, name or email is sent with either. The file goes as-is, so anything printed on it (such as a name on a graded exam) is part of what the AI reads; it's told never to copy names, IDs or signatures into its output.
 - **For now the AI is Google's free Gemini tier, which is not private.** Google's [pricing page](https://ai.google.dev/gemini-api/docs/pricing) says free-tier content is used to improve its products, and its terms allow human review. That's acceptable while the only user is the developer testing with blank course exams. Don't split graded work or anything with a name on it while Gemini's free tier is in use, and keep names off photos of your work. **Before anyone else uses the app**, it must switch to a paid AI: Claude (Anthropic's [commercial terms](https://www.anthropic.com/legal/commercial-terms) currently say API inputs and outputs aren't used for training) or Gemini's paid tier. Setting `AnthropicApiKey` switches to Claude.
 - **The AI only runs when asked.** Nothing is sent to the AI until the student presses "Split into questions" (or "Read syllabus", "Read rubric") on a file, or sends work to be checked or asks for a hint. Outline orders and DFA, NFA and regex answers are checked by code and never sent to the AI.
+- **Review reminders stay on the device.** "Add to my calendar" builds the calendar file in the browser for the student to save; the app sends no email or notifications and stores no contact details.
 - **Photos of work stay private.** They're stored by ID, never by file name, are only shown to their owner through 5-minute links, and are deleted with their attempt, question or document.
 
 ## Planned

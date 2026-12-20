@@ -21,7 +21,7 @@ bun run dev
 
 Then open http://localhost:5173. The local API runs on port 3000 with an embedded database, so no AWS is needed. Data is kept in `packages/api/.local/`.
 
-Without an AI key everything works except the AI parts: splitting exams into questions, checking work while solving (work is still saved, marked "not checked"), and hints. The app uses Google's free Gemini tier for now and switches to Claude when `ANTHROPIC_API_KEY` is set.
+Without an AI key everything works except the AI parts: splitting exams into questions, reading a syllabus or rubric, checking work while solving (work is still saved, marked "not checked"), hints, and writing new smaller problems. The app uses Google's free Gemini tier for now and switches to Claude when `ANTHROPIC_API_KEY` is set.
 
 ```bash
 bun run test   # API tests: no network, AWS, Clerk or AI needed
@@ -48,7 +48,9 @@ fortsite/
 ├── packages/
 │   ├── api/            # Hono API → Lambda
 │   │   ├── drizzle/    # SQL migrations
-│   │   └── src/        # routes (app.ts), auth, storage, db/, AI (ai.ts, extract.ts, tutor.ts)
+│   │   └── src/        # routes (app.ts, practice.ts, progress.ts, plan.ts), shared queries (queries.ts),
+│   │                   # AI (ai.ts, extract.ts, course-docs.ts, tutor.ts), no-AI logic (pdf-split.ts,
+│   │                   # automata.ts, mastery.ts, engagement.ts), auth, storage, db/
 │   └── frontend/       # React site
 ├── scripts/dev-local.ts
 └── sst.config.ts

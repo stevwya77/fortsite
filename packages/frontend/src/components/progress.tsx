@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowLeft, Clock, Sparkles } from 'lucide-react'
 import { ReadinessCard, ReviewReminder } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
 import { UnitTags } from '@/components/unit-tags'
-import { bySkillOrder, localToday, shortDate, weightSourceText, whenDue } from '@/lib/utils'
+import { bySkillOrder, localToday, monthDay, pct, plural, shortDate, weightSourceText, whenDue } from '@/lib/utils'
 import {
   json,
   useApi,
@@ -50,7 +50,6 @@ const PHASE_STYLE: Record<Phase, string> = {
   maintain: 'border-emerald-600 bg-emerald-600 text-white',
 }
 
-const pct = (n: number) => `${Math.round(n * 100)}%`
 
 /**
  * The study screen: what to practice next, chosen from the student's
@@ -167,8 +166,8 @@ export function Study({
           <h2 className="font-heading text-lg font-semibold">Next up</h2>
           {next && (
             <p className="text-sm text-muted-foreground">
-              {next.counts.due} {next.counts.due === 1 ? 'skill' : 'skills'} due for review · {next.counts.weak} still
-              being learned · {next.counts.untried} {next.counts.untried === 1 ? 'question' : 'questions'} not tried yet
+              {plural(next.counts.due, 'skill')} due for review · {next.counts.weak} still being learned ·{' '}
+              {plural(next.counts.untried, 'question')} not tried yet
             </p>
           )}
         </div>
@@ -267,7 +266,7 @@ export function Study({
             <p>
               <strong>{PHASE_LABEL[chosenProgress.phase]}.</strong> {PHASE_HELP[chosenProgress.phase]}
               {chosenProgress.phase !== 'learn' && chosenProgress.masteredAt && (
-                <> Mastered {new Date(chosenProgress.masteredAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}.</>
+                <> Mastered {monthDay(new Date(chosenProgress.masteredAt))}.</>
               )}
             </p>
             {(chosenProgress.week !== null || chosenProgress.examShare !== null || !chosenProgress.inPlan) && (
@@ -281,7 +280,7 @@ export function Study({
             {chosenProgress.evidence > 0 && (
               <p>
                 {pct(chosenProgress.known)} sure you know it ({pct(mastered)} counts as mastered), from{' '}
-                {chosenProgress.evidence} checked {chosenProgress.evidence === 1 ? 'step' : 'steps'},{' '}
+                {plural(chosenProgress.evidence, 'checked step')},{' '}
                 {chosenProgress.correct} right on the first try.
               </p>
             )}
@@ -314,7 +313,7 @@ export function Study({
             <p className="text-muted-foreground">
               {chosenProgress.questionCount === 0
                 ? 'No reviewed question in your bank uses this skill yet.'
-                : `${chosenProgress.questionCount} ${chosenProgress.questionCount === 1 ? 'question uses' : 'questions use'} it.`}
+                : `${plural(chosenProgress.questionCount, 'question uses', 'questions use')} it.`}
             </p>
           </div>
         )}
@@ -545,14 +544,14 @@ function ModeCard({
       ? 'Add your syllabus (optional) and practice follows the class week by week. Until then, every skill is open.'
       : week
         ? `Week ${week.week} of ${plan.weekCount}${week.title ? `: ${week.title}` : ''}.${
-            plan.heldBack ? ` ${plan.heldBack} ${plan.heldBack === 1 ? 'skill comes' : 'skills come'} later in the course.` : ''
+            plan.heldBack ? ` ${plural(plan.heldBack, 'skill comes', 'skills come')} later in the course.` : ''
           }`
         : plan.heldBack
           ? "The first syllabus week hasn't started yet (or the weeks have no dates)."
           : null
   } else if (plan && mode === 'cram') {
     status = `${exam ? '' : 'No exam date yet: add one to time reviews before it. '}${weightSourceText(plan.weightSource)}${
-      plan.heldBack ? ` ${plan.heldBack} ${plan.heldBack === 1 ? 'skill isn\'t' : 'skills aren\'t'} on the next exam.` : ''
+      plan.heldBack ? ` ${plural(plan.heldBack, "skill isn't", "skills aren't")} on the next exam.` : ''
     }`
   }
 

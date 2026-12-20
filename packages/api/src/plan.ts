@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { ExtractedRubric, ExtractedSyllabus } from "./course-docs";
 import { schema, type Db } from "./db";
 import { readJson, UUID, type CurrentUser, type Env } from "./http";
+import { DAY_MS } from "./mastery";
 import { groupBy, ownedCourse, ownedDocument, publicCourse, resolveSkills, skillsInCourse } from "./queries";
 
 // Study modes (milestone 5). A course is studied along with the class
@@ -18,7 +19,6 @@ const { courses, courseExams, documents, questions, rubricWeights, stepSkills, s
 
 export type StudyMode = (typeof schema.studyMode.enumValues)[number];
 
-const DAY_MS = 24 * 60 * 60 * 1000;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** A real calendar date written YYYY-MM-DD. */
