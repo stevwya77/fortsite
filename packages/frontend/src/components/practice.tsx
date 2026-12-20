@@ -15,6 +15,7 @@ import { ArrowDown, ArrowLeft, ArrowUp, Camera, Check, ChevronDown, CircleDashed
 import { ReflectionNotes, RepairedCracks } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
 import { textareaClass } from '@/components/form'
+import { UnitTags } from '@/components/unit-tags'
 import { InlineText, RichText } from '@/components/rich-text'
 import { ANSWER_FORMATS } from '@/lib/answers'
 import { useAction } from '@/lib/use-action'
@@ -252,20 +253,6 @@ function PinnedNotes({ view }: { view: AttemptView }) {
         )}
       </div>
     </aside>
-  )
-}
-
-/** The question's units as small tags, under the prompt once the unit step is done. */
-function UnitTags({ units }: { units: string[] }) {
-  if (!units.length) return null
-  return (
-    <ul className="flex flex-wrap gap-1.5 pt-1" aria-label="Units">
-      {units.map((u) => (
-        <li key={u} className="rounded-md border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground">
-          {u}
-        </li>
-      ))}
-    </ul>
   )
 }
 

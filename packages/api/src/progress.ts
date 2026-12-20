@@ -197,6 +197,8 @@ export type Candidate = {
   lastAttemptAt: Date | null;
   /** An unfinished top-level attempt to pick up, if any. */
   openAttemptId: string | null;
+  /** Whether that attempt still has its unit step to answer. */
+  openUnitPending?: boolean;
 };
 
 /** Every question in the course the student can practice, with its skills and history. */
@@ -233,6 +235,7 @@ export async function practiceCandidates(db: Db, userId: string, courseId: strin
       parentAttemptId: attempts.parentAttemptId,
       id: attempts.id,
       updatedAt: attempts.updatedAt,
+      unitPending: attempts.unitPending,
     })
     .from(attempts)
     .where(and(eq(attempts.ownerId, userId), inArray(attempts.questionId, ids)));
@@ -249,6 +252,7 @@ export async function practiceCandidates(db: Db, userId: string, courseId: strin
       skillIds: (tagsByQuestion.get(r.id) ?? []).map((t) => t.skillId),
       lastAttemptAt: last,
       openAttemptId: open?.id ?? null,
+      openUnitPending: open?.unitPending ?? false,
     };
   });
 }
@@ -270,7 +274,7 @@ export function pickForSkill(candidates: Candidate[], skillId: string, now = new
   );
 }
 
-export type SkillInfo = { id: string; name: string; layer: number; requires: string[] };
+export type SkillInfo = { id: string; name: string; layer: number; requires: string[]; unit?: string };
 
 export type NextItem = {
   kind: "continue" | "review" | "learn" | "new";
@@ -280,6 +284,11 @@ export type NextItem = {
   skillId: string | null;
   label: string | null;
   skillIds: string[];
+  /**
+   * For a question being picked up: the units it uses, foundations first, once
+   * its unit step is answered. Empty otherwise, since they'd give that step away.
+   */
+  units: string[];
   reason: string;
   attemptId: string | null;
 };
@@ -331,6 +340,14 @@ export function planNext(
   const gain = (id: string) => weight(id) * (1 - known(id));
   const items: NextItem[] = [];
   const used = new Set<string>();
+  // Units in course order: by their earliest skill's layer, then name.
+  const unitOrder = new Map<string, number>();
+  for (const s of allSkills) if (s.unit) unitOrder.set(s.unit, Math.min(unitOrder.get(s.unit) ?? Infinity, s.layer));
+  const unitOf = new Map(allSkills.map((s) => [s.id, s.unit ?? ""]));
+  const unitsOf = (c: Candidate) =>
+    [...new Set(c.skillIds.map((id) => unitOf.get(id) ?? "").filter(Boolean))].sort(
+      (a, b) => unitOrder.get(a)! - unitOrder.get(b)! || a.localeCompare(b),
+    );
   const item = (c: Candidate, kind: NextItem["kind"], reason: string): NextItem => {
     used.add(c.id);
     return {
@@ -339,6 +356,7 @@ export function planNext(
       skillId: null,
       label: c.label,
       skillIds: c.skillIds,
+      units: kind === "continue" && !c.openUnitPending ? unitsOf(c) : [],
       reason,
       attemptId: c.openAttemptId,
     };
@@ -423,6 +441,7 @@ export function planNext(
       skillId,
       label: pick?.label ?? null,
       skillIds: pick?.skillIds ?? [skillId],
+      units: [],
       reason,
       attemptId: null,
     });
