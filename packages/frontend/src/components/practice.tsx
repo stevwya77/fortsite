@@ -11,7 +11,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import { ArrowDown, ArrowUp, Camera, Check, CircleDashed, GripVertical, Lightbulb, Pin, Plus, X } from 'lucide-react'
+import { ArrowDown, ArrowLeft, ArrowUp, Camera, Check, ChevronDown, CircleDashed, GripVertical, Lightbulb, Pin, Plus, X } from 'lucide-react'
 import { ReflectionNotes, RepairedCracks } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
 import { textareaClass } from '@/components/form'
@@ -27,14 +27,15 @@ const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
   { id: 'outline', label: 'Outline', blurb: 'Build the plan before doing any math.' },
   { id: 'setup', label: 'Set up', blurb: 'Plug the givens into the plan: values into formulas, or for a proof, the assumptions and definitions written out.' },
   { id: 'solve', label: 'Solve', blurb: 'Work each step. Check them one at a time, typed or as a photo of your handwriting.' },
-  { id: 'check', label: 'Check', blurb: 'Compare your answer with the goal you wrote down. Does it answer exactly what was asked?' },
+  { id: 'check', label: 'Check', blurb: 'Compare your answer with the goal in your notes. Does it answer exactly what was asked?' },
 ]
 
 const CONFIDENCE = ['Guessing', 'Unsure', 'Fairly sure', 'Certain']
 
 /**
- * Works one question in five stages. The goal and givens from stage 1 stay
- * pinned at the side, and the outline joins them once it's in order.
+ * Works one question in five stages, one stage on screen at a time with just
+ * the question and a back button around it. What the student has settled so
+ * far (units, goal, givens, outline, each step's work) stays in the margin notes.
  */
 export function Practice({
   attemptId,
@@ -83,38 +84,34 @@ export function Practice({
       : !attempt.unitPending &&
         (stage === 'unpack' || (!!attempt.goalNote && !!attempt.givensNote && (stage === 'outline' || attempt.outlineDone)))
   const openChild = view.children.find((c) => !c.finishedAt)
+  const stages = STAGES.filter((s) => s.id !== 'unit' || view.unit)
+  const index = stages.findIndex((s) => s.id === attempt.stage)
+  const stage = stages[index]
+  const previous = index > 0 && canEnter(stages[index - 1]!.id) ? stages[index - 1]! : null
+  const context =
+    attempt.depth > 0
+      ? `Smaller problem${attempt.focusSkill ? ` for ${attempt.focusSkill}` : ''}`
+      : attempt.focusSkill
+        ? `Drilling ${attempt.focusSkill}`
+        : null
 
   return (
     <section className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="text-sm text-muted-foreground">
-          {attempt.depth > 0 ? (
-            <>
-              Smaller problem{attempt.focusSkill && <> for <strong className="text-foreground">{attempt.focusSkill}</strong></>}
-              {attempt.depth > 1 && ' (two levels deep)'}
-            </>
-          ) : attempt.focusSkill ? (
-            <>
-              Drilling <strong className="text-foreground">{attempt.focusSkill}</strong>
-            </>
-          ) : (
-            'Practice'
-          )}
-        </div>
-        <div className="flex gap-2">
-          {attempt.parentAttemptId && (
-            <Button variant="outline" size="sm" onClick={() => onOpen(attempt.parentAttemptId!)}>
-              Back to the original question
-            </Button>
-          )}
-          <Button variant="ghost" size="sm" onClick={onExit}>
-            {backLabel}
+      <div>
+        {attempt.parentAttemptId ? (
+          <Button variant="ghost" size="sm" onClick={() => onOpen(attempt.parentAttemptId!)}>
+            <ArrowLeft /> Back to the original question
           </Button>
-        </div>
+        ) : (
+          <Button variant="ghost" size="sm" onClick={onExit}>
+            <ArrowLeft /> {backLabel}
+          </Button>
+        )}
       </div>
 
       <article className="flex flex-col gap-2 rounded-lg border p-4">
         <p className="text-xs text-muted-foreground">
+          {context && `${context} · `}
           Question {question.label}
           {question.points !== null && ` · ${question.points} points`}
           {/* The topic would give away the unit step's answer. */}
@@ -135,43 +132,33 @@ export function Practice({
         </div>
       )}
 
-      {!finished && (
-        <nav className="flex flex-wrap gap-1" aria-label="Stages">
-          {STAGES.filter((s) => s.id !== 'unit' || view.unit).map((s) => {
-            const current = attempt.stage === s.id
-            const enabled = canEnter(s.id)
-            return (
-              <button
-                key={s.id}
-                disabled={!enabled || current}
-                onClick={() => goTo(s.id)}
-                aria-current={current ? 'step' : undefined}
-                className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-sm ${
-                  current ? 'border-foreground bg-foreground text-background' : enabled ? 'hover:bg-muted' : 'opacity-40'
-                }`}
-              >
-                {s.id !== 'unit' && <span className="text-xs">{STAGES.indexOf(s)}</span>} {s.label}
-              </button>
-            )
-          })}
-        </nav>
-      )}
-
       {error && <p className="text-sm text-destructive">{error}</p>}
 
-      <div className="grid gap-5 md:grid-cols-[1fr_13rem]">
+      <div className="grid gap-5 md:grid-cols-[1fr_16rem]">
         <div className="flex min-w-0 flex-col gap-4">
           {finished ? (
             <Summary view={view} onOpen={onOpen} onExit={onExit} backLabel={backLabel} />
           ) : (
             <>
-              <p className="text-sm text-muted-foreground">
-                {STAGES.find((s) => s.id === attempt.stage)?.blurb}
-                {attempt.stage === 'outline' &&
-                  (attempt.withDecoys
-                    ? ' Some lines in the bank don’t belong.'
-                    : ' Every line in the bank belongs. Next time, some decoys will be mixed in.')}
-              </p>
+              <div className="flex flex-col gap-1">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-heading text-base font-semibold">
+                    {stage?.id === 'unit' ? 'Before you start' : `Stage ${STAGES.indexOf(stage!)} of 5`}: {stage?.label}
+                  </h2>
+                  {previous && (
+                    <Button variant="ghost" size="xs" onClick={() => goTo(previous.id)}>
+                      <ArrowLeft /> {previous.label}
+                    </Button>
+                  )}
+                </div>
+                <p className="text-sm text-muted-foreground">
+                  {stage?.blurb}
+                  {attempt.stage === 'outline' &&
+                    (attempt.withDecoys
+                      ? ' Some lines in the bank don’t belong.'
+                      : ' Every line in the bank belongs. Next time, some decoys will be mixed in.')}
+                </p>
+              </div>
               {attempt.stage === 'unit' && view.unit && (
                 <UnitStage view={view} unit={view.unit} onChanged={setView} onNext={() => goTo('unpack')} />
               )}
@@ -200,36 +187,102 @@ export function Practice({
   )
 }
 
-/** Stage 1's notes, and the outline once it's done, kept in view for the whole question. */
+/** The latest piece of work sent for one stage or solve step, if any. */
+function latestWork(responses: StageResponse[], stage: Stage, step: number | null) {
+  return [...responses]
+    .reverse()
+    .find((r) => r.stage === stage && r.step === step && r.kind === 'submit' && (r.text || r.photoUrl))
+}
+
+/**
+ * Everything the student has settled so far, kept in the margin for the whole
+ * question: the units, the goal and givens, the outline, the set-up and each
+ * step's work. Open beside the work on wide screens; a tap away on phones.
+ */
 function PinnedNotes({ view }: { view: AttemptView }) {
-  const { attempt, outline } = view
-  if (!attempt.goalNote && !attempt.givensNote) return null
+  const { attempt, outline, responses } = view
+  const [open, setOpen] = useState(() => window.matchMedia('(min-width: 768px)').matches)
+  const units = view.unit?.answer
+  const setup = latestWork(responses, 'setup', null)
+  const steps = (outline ?? []).map((_, i) => latestWork(responses, 'solve', i))
+  if (!units?.length && !attempt.goalNote && !attempt.givensNote) return null
   return (
-    <aside className="flex flex-col gap-3 order-first self-start rounded-lg border bg-muted/30 p-3 text-sm md:sticky md:top-4 md:order-none">
-      <p className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+    <aside className="order-first flex flex-col gap-3 self-start rounded-lg border bg-muted/30 p-3 text-sm md:sticky md:top-4 md:order-none md:max-h-[calc(100svh-2rem)] md:overflow-y-auto">
+      <button
+        className="flex items-center gap-1 text-left text-xs font-medium text-muted-foreground md:pointer-events-none"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
         <Pin className="size-3" /> Your notes
-      </p>
-      <div>
-        <p className="text-xs font-medium">Goal</p>
-        <p className="whitespace-pre-wrap">{attempt.goalNote}</p>
+        <ChevronDown className={`ml-auto size-3 md:hidden ${open ? 'rotate-180' : ''}`} />
+      </button>
+      <div className={`flex-col gap-3 ${open ? 'flex' : 'hidden md:flex'}`}>
+        {units && units.length > 0 && (
+          <Note title="Units">
+            <p>{units.join(', ')}</p>
+          </Note>
+        )}
+        {attempt.goalNote && (
+          <Note title="Goal">
+            <p className="whitespace-pre-wrap">{attempt.goalNote}</p>
+          </Note>
+        )}
+        {attempt.givensNote && (
+          <Note title="Givens">
+            <p className="whitespace-pre-wrap">{attempt.givensNote}</p>
+          </Note>
+        )}
+        {outline && (
+          <Note title="Outline">
+            <ol className="list-decimal pl-4">
+              {outline.map((s, i) => (
+                <li key={i}>
+                  <InlineText text={s.outline} />
+                </li>
+              ))}
+            </ol>
+          </Note>
+        )}
+        {setup && (
+          <Note title="Set up">
+            <SentWork response={setup} />
+          </Note>
+        )}
+        {steps.map(
+          (work, i) =>
+            work && (
+              <Note key={i} title={`Step ${i + 1}`} verdict={work.verdict}>
+                <SentWork response={work} />
+              </Note>
+            ),
+        )}
       </div>
-      <div>
-        <p className="text-xs font-medium">Givens</p>
-        <p className="whitespace-pre-wrap">{attempt.givensNote}</p>
-      </div>
-      {outline && (
-        <div>
-          <p className="text-xs font-medium">Outline</p>
-          <ol className="list-decimal pl-4">
-            {outline.map((s, i) => (
-              <li key={i}>
-                <InlineText text={s.outline} />
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
     </aside>
+  )
+}
+
+function Note({ title, verdict, children }: { title: string; verdict?: Verdict; children: ReactNode }) {
+  return (
+    <div className="min-w-0 break-words">
+      <p className="flex items-center gap-1 text-xs font-medium">
+        {title}
+        {verdict && <VerdictIcon verdict={verdict} small />}
+      </p>
+      {children}
+    </div>
+  )
+}
+
+function SentWork({ response }: { response: StageResponse }) {
+  return (
+    <>
+      {response.text && <p className="whitespace-pre-wrap">{response.text}</p>}
+      {response.photoUrl && (
+        <a href={response.photoUrl} target="_blank" rel="noreferrer" className="text-xs underline">
+          Your photo
+        </a>
+      )}
+    </>
   )
 }
 
@@ -431,7 +484,7 @@ function OutlineStage({
     return (
       <div className="flex flex-col gap-3">
         <p className="text-sm">
-          {view.attempt.outlineRevealed ? 'Here’s the outline. It’s pinned at the side.' : 'The outline is in order and pinned at the side.'}
+          {view.attempt.outlineRevealed ? 'Here’s the outline. It’s in your notes.' : 'The outline is in order and saved in your notes.'}
         </p>
         <Feedback responses={view.responses.filter((r) => r.stage === 'outline')} />
         <NextButton onClick={onNext}>Next: set up</NextButton>
@@ -583,20 +636,30 @@ function SolveStage({
     if (!ok) setBranching(null)
   }
 
+  const steps = view.outline ?? []
+  const verdictOf = (i: number) =>
+    [...view.responses].reverse().find((r) => r.stage === 'solve' && r.step === i && r.kind === 'submit')?.verdict ?? null
+  // Pick up at the first step that isn't right yet.
+  const [current, setCurrent] = useState(() => Math.max(0, steps.findIndex((_, i) => verdictOf(i) !== 'correct')))
+  const last = current >= steps.length - 1
+
   return (
     <div className="flex flex-col gap-4">
       {error && <p className="text-sm text-destructive">{error}</p>}
-      {view.outline?.map((s, i) => {
+      {/* Every step stays mounted so unsent work survives moving between them. */}
+      {steps.map((s, i) => {
         const responses = view.responses.filter((r) => r.stage === 'solve' && r.step === i)
-        const latest = [...responses].reverse().find((r) => r.kind === 'submit')
         const struggling = responses.filter((r) => r.kind === 'submit' && r.verdict === 'incorrect').length >= 2
         return (
-          <article key={i} className="flex flex-col gap-3 rounded-lg border p-3">
+          <article key={i} className={`flex flex-col gap-3 rounded-lg border p-3 ${i === current ? '' : 'hidden'}`}>
             <header className="flex items-start gap-2">
-              <VerdictIcon verdict={latest?.verdict ?? null} />
+              <VerdictIcon verdict={verdictOf(i)} />
               <div className="min-w-0 flex-1">
+                <p className="text-xs text-muted-foreground">
+                  Step {i + 1} of {steps.length}
+                </p>
                 <p className="text-sm font-medium">
-                  Step {i + 1}: <InlineText text={s.outline} />
+                  <InlineText text={s.outline} />
                 </p>
                 {s.skills.length > 0 && (
                   <div className="mt-1 flex flex-wrap gap-1">
@@ -621,7 +684,16 @@ function SolveStage({
           </article>
         )
       })}
-      <NextButton onClick={onNext}>Next: check the answer</NextButton>
+      <div className="flex flex-wrap gap-2">
+        {current > 0 && (
+          <Button variant="ghost" onClick={() => setCurrent(current - 1)}>
+            <ArrowLeft /> Step {current}
+          </Button>
+        )}
+        <Button variant="outline" onClick={last ? onNext : () => setCurrent(current + 1)}>
+          {last ? 'Next: check the answer' : `Next: step ${current + 2}`}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -649,10 +721,6 @@ function CheckStage({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="rounded-md border bg-muted/30 p-3 text-sm">
-        <p className="text-xs font-medium text-muted-foreground">Your goal from stage 1</p>
-        <p className="whitespace-pre-wrap">{view.attempt.goalNote}</p>
-      </div>
       {exact ? (
         <WorkPanel
           view={view}
@@ -876,11 +944,12 @@ function Feedback({ responses, latestOnly }: { responses: StageResponse[]; lates
   )
 }
 
-function VerdictIcon({ verdict }: { verdict: Verdict | null }) {
-  if (verdict === 'correct') return <Check className="mt-0.5 size-4 shrink-0 text-emerald-600" aria-label="Correct" />
-  if (verdict === 'partly') return <CircleDashed className="mt-0.5 size-4 shrink-0 text-amber-600" aria-label="Partly there" />
-  if (verdict === 'incorrect') return <X className="mt-0.5 size-4 shrink-0 text-red-600" aria-label="Not yet" />
-  return <CircleDashed className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-label="Not checked yet" />
+function VerdictIcon({ verdict, small }: { verdict: Verdict | null; small?: boolean }) {
+  const size = small ? 'size-3' : 'mt-0.5 size-4'
+  if (verdict === 'correct') return <Check className={`${size} shrink-0 text-emerald-600`} aria-label="Correct" />
+  if (verdict === 'partly') return <CircleDashed className={`${size} shrink-0 text-amber-600`} aria-label="Partly there" />
+  if (verdict === 'incorrect') return <X className={`${size} shrink-0 text-red-600`} aria-label="Not yet" />
+  return <CircleDashed className={`${size} shrink-0 text-muted-foreground`} aria-label="Not checked yet" />
 }
 
 function NextButton({ onClick, children }: { onClick: () => void; children: ReactNode }) {

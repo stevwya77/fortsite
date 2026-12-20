@@ -7,10 +7,13 @@ import { Workspace } from '@/components/workspace'
 
 function App() {
   const [page, setPage] = useState<'study' | 'settings'>('study')
+  // While working a question, only the question screen shows: no header, tabs or course picker.
+  const [focused, setFocused] = useState(false)
+  const focus = focused && page === 'study'
 
   return (
-    <div className="mx-auto flex min-h-svh max-w-3xl flex-col gap-8 p-6">
-      <header className="flex items-center justify-between">
+    <div className={`mx-auto flex min-h-svh flex-col gap-8 p-6 ${focus ? 'max-w-5xl' : 'max-w-3xl'}`}>
+      <header className={`flex items-center justify-between ${focus ? 'hidden' : ''}`}>
         <h1 className="font-heading text-2xl font-semibold">Fortsite</h1>
         <Show when="signed-in">
           <div className="flex items-center gap-2">
@@ -44,7 +47,7 @@ function App() {
       <Show when="signed-in">
         {/* Kept mounted while on Settings so the open course, tab and practice survive the trip. */}
         <div className={page === 'settings' ? 'hidden' : 'contents'}>
-          <Workspace />
+          <Workspace onFocusChange={setFocused} />
         </div>
         {page === 'settings' && <Settings onBack={() => setPage('study')} />}
       </Show>
