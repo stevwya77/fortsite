@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom'
 import { AlertTriangle, ArrowLeft, Clock, Sparkles } from 'lucide-react'
 import { ReadinessCard, ReviewReminder } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
+import { UnitTags } from '@/components/unit-tags'
 import { bySkillOrder, localToday, shortDate, weightSourceText, whenDue } from '@/lib/utils'
 import {
   json,
@@ -190,7 +191,7 @@ export function Study({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm">
                     <span className="mr-2 rounded-full border px-1.5 text-xs font-medium">{KIND_LABEL[item.kind]}</span>
-                    {/* No unit or topic here: it would give away the question's unit step. */}
+                    {/* Units only as tags below, once the unit step is answered: they're its answer. */}
                     {item.label ? (
                       <>Question {item.label}</>
                     ) : (
@@ -198,6 +199,7 @@ export function Study({
                     )}
                   </p>
                   <p className="mt-1 text-sm text-muted-foreground">{item.reason}</p>
+                  <UnitTags units={item.units} />
                 </div>
                 <Button size="sm" disabled={busy !== null} onClick={() => startItem(item, i)}>
                   {busy === `item-${i}`

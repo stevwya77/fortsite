@@ -265,6 +265,8 @@ export type NextItem = {
   skillId: string | null
   label: string | null
   skillIds: string[]
+  /** A picked-up question's units, once its unit step is answered. */
+  units: string[]
   reason: string
   attemptId: string | null
 }

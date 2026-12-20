@@ -199,6 +199,27 @@ describe("the skill map", () => {
 });
 
 describe("what's next", () => {
+  test("a picked-up question shows its units only once its unit step is answered", async () => {
+    const { ctx } = context();
+    const { course, byLabel } = await bank(ctx);
+    const next = async (token = "token-alex") =>
+      (await body(await ctx.send(token, "GET", `/courses/${course.id}/progress`))).next;
+    const view = await body(await ctx.send("token-alex", "POST", `/questions/${byLabel("1").id}/attempts`, { fresh: true }));
+    expect(view.attempt.unitPending).toBe(true);
+
+    const before = (await next()).items.find((i: any) => i.kind === "continue");
+    expect(before.attemptId).toBe(view.attempt.id);
+    expect(before.units).toEqual([]);
+
+    const answered = await body(
+      await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/unit`, { units: [view.unit.choices[0]] }),
+    );
+    const after = (await next()).items.find((i: any) => i.kind === "continue");
+    expect(after.units).toEqual(answered.view.unit.answer);
+    expect(after.units.length).toBeGreaterThan(0);
+    for (const i of (await next()).items.filter((i: any) => i.kind !== "continue")) expect(i.units).toEqual([]);
+  });
+
   test("new questions first; later, due reviews and weak skills", async () => {
     const { ctx } = context();
     const { course, byLabel, skillId } = await bank(ctx);
