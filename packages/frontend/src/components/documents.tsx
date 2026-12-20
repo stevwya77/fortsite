@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/form'
 import { json, useApi, type Course, type DocumentKind, type Season, type StudyDocument } from '@/lib/api'
+import { useAction } from '@/lib/use-action'
 
 const KINDS: { value: DocumentKind; label: string }[] = [
   { value: 'exam', label: 'Past exam' },
@@ -51,7 +52,7 @@ export function Documents({
 }) {
   const api = useApi()
   const [allDocuments, setDocuments] = useState<StudyDocument[] | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { error, setError, run } = useAction()
   const wasRunning = useRef(new Set<string>())
 
   const load = useCallback(async () => {
@@ -65,7 +66,7 @@ export function Documents({
     } catch (err) {
       setError((err as Error).message)
     }
-  }, [api, onSkillsChanged])
+  }, [api, onSkillsChanged, setError])
 
   useEffect(() => {
     load()
@@ -93,13 +94,10 @@ export function Documents({
   }
 
   async function moveHere(doc: StudyDocument) {
-    setError(null)
-    try {
+    await run(async () => {
       await api(`/documents/${doc.id}`, json('PATCH', { courseId: course.id }))
       await load()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   async function open(id: string) {
@@ -117,13 +115,10 @@ export function Documents({
 
   async function remove(doc: StudyDocument) {
     if (!window.confirm(`Delete "${doc.title}"? This can't be undone.`)) return
-    setError(null)
-    try {
+    await run(async () => {
       await api(`/documents/${doc.id}`, { method: 'DELETE' })
       await load()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   return (
@@ -339,23 +334,16 @@ function SplitStatus({ doc }: { doc: StudyDocument }) {
 
 function UploadForm({ courseId, onUploaded }: { courseId: string; onUploaded: () => void }) {
   const api = useApi()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api('/documents', { method: 'POST', body: new FormData(form) })
       form.reset()
       onUploaded()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (

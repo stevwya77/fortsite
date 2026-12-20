@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/form'
 import { json, useApi, type Course, type CourseExam, type CoursePlan, type Skill, type SyllabusWeek } from '@/lib/api'
 import { localToday, weightSourceText } from '@/lib/utils'
+import { useAction } from '@/lib/use-action'
 
 /**
  * The course plan behind the study modes: upcoming exams, the syllabus's
@@ -62,15 +63,14 @@ function Exams({
   onChanged: () => void
 }) {
   const api = useApi()
-  const [error, setError] = useState<string | null>(null)
+  const { error, run } = useAction()
   const today = localToday()
 
   async function add(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
     const data = new FormData(form)
-    setError(null)
-    try {
+    await run(async () => {
       await api(
         `/courses/${course.id}/exams`,
         json('POST', {
@@ -81,9 +81,7 @@ function Exams({
       )
       form.reset()
       onChanged()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   return (
@@ -156,17 +154,14 @@ function WeekSelect({
 function ExamRow({ exam, weeks, past, onChanged }: { exam: CourseExam; weeks: SyllabusWeek[]; past: boolean; onChanged: () => void }) {
   const api = useApi()
   const [draft, setDraft] = useState(exam)
-  const [error, setError] = useState<string | null>(null)
+  const { error, run } = useAction()
   const changed = draft.name !== exam.name || draft.date !== exam.date || draft.throughWeek !== exam.throughWeek
 
-  async function run(request: () => Promise<unknown>) {
-    setError(null)
-    try {
+  async function change(request: () => Promise<unknown>) {
+    await run(async () => {
       await request()
       onChanged()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   return (
@@ -191,11 +186,11 @@ function ExamRow({ exam, weeks, past, onChanged }: { exam: CourseExam; weeks: Sy
           <Button
             size="sm"
             disabled={!changed || !draft.name.trim() || !draft.date}
-            onClick={() => run(() => api(`/exams/${exam.id}`, json('PATCH', draft)))}
+            onClick={() => change(() => api(`/exams/${exam.id}`, json('PATCH', draft)))}
           >
             Save
           </Button>
-          <Button size="sm" variant="outline" onClick={() => run(() => api(`/exams/${exam.id}`, { method: 'DELETE' }))}>
+          <Button size="sm" variant="outline" onClick={() => change(() => api(`/exams/${exam.id}`, { method: 'DELETE' }))}>
             Remove
           </Button>
         </div>
@@ -230,8 +225,7 @@ function AddSkill({ skills, taken, onAdd, label }: { skills: Skill[]; taken: str
 function Weeks({ course, weeks, skills, onSaved }: { course: Course; weeks: SyllabusWeek[]; skills: Skill[]; onSaved: () => void }) {
   const api = useApi()
   const [draft, setDraft] = useState<SyllabusWeek[]>(weeks)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const [saved, setSaved] = useState(false)
   const name = (id: string) => skills.find((s) => s.id === id)?.name ?? 'Deleted skill'
   const today = localToday()
@@ -250,20 +244,14 @@ function Weeks({ course, weeks, skills, onSaved }: { course: Course; weeks: Syll
   }
 
   async function save() {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api(
         `/courses/${course.id}/weeks`,
         json('PUT', { weeks: draft.map(({ week, startsOn, title, topics, skillIds }) => ({ week, startsOn: startsOn || null, title, topics, skillIds })) }),
       )
       setSaved(true)
       onSaved()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   const unplaced = skills.filter((s) => !draft.some((w) => w.skillIds.includes(s.id)))
@@ -404,21 +392,15 @@ function Weights({ plan, skills, onSaved }: { plan: CoursePlan; skills: Skill[];
 function Rubric({ rubric, skills, onSaved }: { rubric: CoursePlan['rubrics'][number]; skills: Skill[]; onSaved: () => void }) {
   const api = useApi()
   const [rows, setRows] = useState(rubric.weights)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const name = (id: string) => skills.find((s) => s.id === id)?.name ?? 'Deleted skill'
   const total = rows.reduce((n, r) => n + (r.points || 0), 0)
 
   async function save() {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       await api(`/documents/${rubric.documentId}/weights`, json('PUT', { weights: rows }))
       onSaved()
-    } catch (err) {
-      setError((err as Error).message)
-      setBusy(false)
-    }
+    })
   }
 
   return (

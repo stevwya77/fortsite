@@ -1,11 +1,11 @@
-import { and, asc, desc, eq, inArray, isNull, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Hono } from "hono";
 import { z } from "zod";
 import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
 import { schema, type Db } from "./db";
-import { readJson, UUID, type Env } from "./http";
+import { readJson, UUID, type CurrentUser, type Env } from "./http";
 import { loadProgress, pickForSkill, practiceCandidates } from "./progress";
-import { groupBy, insertSteps, realStepCount } from "./queries";
+import { groupBy, insertSteps, ownedQuestion, ownedSkill, practicable, realStepCount } from "./queries";
 import type { FileStorage } from "./storage";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
@@ -29,14 +29,14 @@ const MAX_DEPTH = 2;
 /** Hints per step get more direct each time, up to this many. */
 const MAX_HINTS = 3;
 
-const WORK_STAGES = ["setup", "solve", "check"] as const;
-const STAGES_AFTER_OUTLINE = new Set(["setup", "solve", "check"]);
+/** Stages 3 to 5, where the student writes work. They need the outline first. */
+const WORK_STAGES: readonly string[] = ["setup", "solve", "check"] satisfies WorkStage[];
 
 type Deps = {
   db: Db;
   storage: FileStorage;
   tutor: Tutor | null;
-  currentUser: (authUserId: string) => Promise<schema.User>;
+  currentUser: CurrentUser;
   userPrefix: (userId: string) => string;
 };
 
@@ -49,6 +49,23 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       .from(attempts)
       .where(and(eq(attempts.id, id), eq(attempts.ownerId, user.id)));
     return row ? { user, attempt: row } : null;
+  }
+
+  /** Saves changes to an attempt and returns the updated row. */
+  async function updateAttempt(id: string, changes: Partial<Attempt>) {
+    const [row] = await db.update(attempts).set(changes).where(eq(attempts.id, id)).returning();
+    return row!;
+  }
+
+  /** The student's most recently worked unfinished top-level attempt matching `where`, if any. */
+  async function openAttempt(userId: string, where: SQL) {
+    const [open] = await db
+      .select()
+      .from(attempts)
+      .where(and(eq(attempts.ownerId, userId), where, isNull(attempts.parentAttemptId), isNull(attempts.finishedAt)))
+      .orderBy(desc(attempts.updatedAt))
+      .limit(1);
+    return open ?? null;
   }
 
   /** A question with its steps (in order), each step's skills, and its course. */
@@ -206,6 +223,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       .sort((x, y) => x.name.localeCompare(y.name));
   }
 
+  /** Matches the `practicable` SQL in queries.ts. */
   const canPractice = (q: Question) => q.status === "reviewed" || q.origin === "practice";
 
   async function view(attempt: Attempt) {
@@ -343,13 +361,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   // Starts practicing a question, or picks up the unfinished attempt (unless `fresh`).
   app.post("/questions/:id/attempts", async (c) => {
     const user = await currentUser(c.get("authUserId"));
-    const id = c.req.param("id");
-    const [question] = UUID.test(id)
-      ? await db
-          .select()
-          .from(questions)
-          .where(and(eq(questions.id, id), eq(questions.ownerId, user.id)))
-      : [];
+    const question = await ownedQuestion(db, user.id, c.req.param("id"));
     if (!question) return c.json({ error: "Not found" }, 404);
     const input = await readJson(c, z.object({ fresh: z.boolean().optional() }).optional());
     if (!input.ok) return input.response;
@@ -360,19 +372,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     if (!detail?.real.length) return c.json({ error: "This question has no solution steps yet. Add them under Review." }, 409);
 
     if (!input.data?.fresh) {
-      const [open] = await db
-        .select()
-        .from(attempts)
-        .where(
-          and(
-            eq(attempts.ownerId, user.id),
-            eq(attempts.questionId, question.id),
-            isNull(attempts.parentAttemptId),
-            isNull(attempts.finishedAt),
-          ),
-        )
-        .orderBy(desc(attempts.updatedAt))
-        .limit(1);
+      const open = await openAttempt(user.id, eq(attempts.questionId, question.id));
       if (open) return c.json(await view(open));
     }
     return c.json(await startAttempt({ ownerId: user.id, questionId: question.id }), 201);
@@ -381,17 +381,12 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   // Past attempts at one question (not the smaller problems inside them).
   app.get("/questions/:id/attempts", async (c) => {
     const user = await currentUser(c.get("authUserId"));
-    const id = c.req.param("id");
-    if (!UUID.test(id)) return c.json({ error: "Not found" }, 404);
-    const [question] = await db
-      .select({ id: questions.id })
-      .from(questions)
-      .where(and(eq(questions.id, id), eq(questions.ownerId, user.id)));
+    const question = await ownedQuestion(db, user.id, c.req.param("id"));
     if (!question) return c.json({ error: "Not found" }, 404);
     const rows = await db
       .select()
       .from(attempts)
-      .where(and(eq(attempts.ownerId, user.id), eq(attempts.questionId, id), isNull(attempts.parentAttemptId)))
+      .where(and(eq(attempts.ownerId, user.id), eq(attempts.questionId, question.id), isNull(attempts.parentAttemptId)))
       .orderBy(desc(attempts.createdAt));
     return c.json({
       attempts: rows.map((a) => ({ id: a.id, stage: a.stage, createdAt: a.createdAt, finishedAt: a.finishedAt })),
@@ -437,9 +432,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const unit = await unitQuestion(w.attempt, w.detail);
     if (!unit) {
       // The question's skills changed since the attempt started; nothing to ask now.
-      await db.update(attempts).set({ unitPending: false, stage: "unpack" }).where(eq(attempts.id, w.attempt.id));
-      const [updated] = await db.select().from(attempts).where(eq(attempts.id, w.attempt.id));
-      return c.json({ view: await view(updated!) });
+      const updated = await updateAttempt(w.attempt.id, { unitPending: false, stage: "unpack" });
+      return c.json({ view: await view(updated) });
     }
     const picked = [...new Set(input.data.units)];
     if (!picked.every((u) => unit.choices.includes(u))) {
@@ -504,15 +498,10 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     if (stage !== "unit" && stage !== "unpack" && (!attempt.goalNote || !attempt.givensNote)) {
       return c.json({ error: "Write down the goal and the givens first." }, 409);
     }
-    if (STAGES_AFTER_OUTLINE.has(stage) && !attempt.outlineDone) {
+    if (WORK_STAGES.includes(stage) && !attempt.outlineDone) {
       return c.json({ error: "Put the outline in order first (or choose to see it)." }, 409);
     }
-    const [updated] = await db
-      .update(attempts)
-      .set({ stage, updatedAt: new Date() })
-      .where(eq(attempts.id, attempt.id))
-      .returning();
-    return c.json(await view(updated!));
+    return c.json(await view(await updateAttempt(attempt.id, { stage, updatedAt: new Date() })));
   });
 
   // Stage 2: the student's order for the outline. Checked exactly, no AI.
@@ -576,7 +565,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     }
     const body = await c.req.parseBody();
     const stage = String(body["stage"] ?? "");
-    if (!(WORK_STAGES as readonly string[]).includes(stage)) return c.json({ error: "Unknown stage" }, 400);
+    if (!WORK_STAGES.includes(stage)) return c.json({ error: "Unknown stage" }, 400);
     const stepText = String(body["step"] ?? "").trim();
     const step = stage === "solve" ? Number(stepText) : null;
     if (stage === "solve" && !(Number.isInteger(step) && step! >= 0 && step! < w.detail.real.length)) {
@@ -671,23 +660,18 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         409,
       );
     }
-    let hint: string;
-    try {
-      hint = await tutor.hint({
-        courseName: w.detail.courseName,
-        prompt: w.detail.question.prompt,
-        solution: w.detail.real.map((s) => ({ outline: s.outline, work: s.work })),
-        stage,
-        step,
-        level,
-        goal: w.attempt.goalNote,
-        givens: w.attempt.givensNote,
-        lastTry: earlier.find((r) => r.kind === "submit")?.text ?? "",
-      });
-    } catch (err) {
-      if (err instanceof TutorError) return c.json({ error: err.message }, 502);
-      throw err;
-    }
+    // A TutorError becomes a 502 with its message (app.ts onError).
+    const hint = await tutor.hint({
+      courseName: w.detail.courseName,
+      prompt: w.detail.question.prompt,
+      solution: w.detail.real.map((s) => ({ outline: s.outline, work: s.work })),
+      stage,
+      step,
+      level,
+      goal: w.attempt.goalNote,
+      givens: w.attempt.givensNote,
+      lastTry: earlier.find((r) => r.kind === "submit")?.text ?? "",
+    });
     if (step !== null) await recordEvidence(w.attempt, w.detail.real[step]!, step, "incorrect", "hint");
     const response = await saveResponse({
       attemptId: w.attempt.id,
@@ -731,18 +715,13 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       if (!tutor) {
         return c.json({ error: "No smaller question in your bank uses this step's skill yet." }, 404);
       }
-      try {
-        questionId = await writePractice(
-          w.detail.question,
-          step,
-          w.detail.courseName,
-          step.skills.map((s) => ({ id: s.skillId, name: s.name })),
-        );
-        generated = true;
-      } catch (err) {
-        if (err instanceof TutorError) return c.json({ error: err.message }, 502);
-        throw err;
-      }
+      questionId = await writePractice(
+        w.detail.question,
+        step,
+        w.detail.courseName,
+        step.skills.map((s) => ({ id: s.skillId, name: s.name })),
+      );
+      generated = true;
     }
 
     await recordEvidence(w.attempt, step, input.data.step, "incorrect", "smaller");
@@ -762,30 +741,11 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   // a step that uses the skill. Starts (or picks up) an attempt focused on it.
   app.post("/skills/:id/practice", async (c) => {
     const user = await currentUser(c.get("authUserId"));
-    const id = c.req.param("id");
-    const [skill] = UUID.test(id)
-      ? await db
-          .select({ id: skills.id, name: skills.name, courseId: skills.courseId })
-          .from(skills)
-          .innerJoin(courses, eq(courses.id, skills.courseId))
-          .where(and(eq(skills.id, id), eq(courses.ownerId, user.id)))
-      : [];
+    const skill = await ownedSkill(db, user.id, c.req.param("id"));
     if (!skill) return c.json({ error: "Not found" }, 404);
 
     // Pick up an unfinished drill on this skill first.
-    const [open] = await db
-      .select()
-      .from(attempts)
-      .where(
-        and(
-          eq(attempts.ownerId, user.id),
-          eq(attempts.focusSkillId, skill.id),
-          isNull(attempts.parentAttemptId),
-          isNull(attempts.finishedAt),
-        ),
-      )
-      .orderBy(desc(attempts.updatedAt))
-      .limit(1);
+    const open = await openAttempt(user.id, eq(attempts.focusSkillId, skill.id));
     if (open) return c.json({ ...(await view(open)), generated: false });
 
     const candidates = await practiceCandidates(db, user.id, skill.courseId);
@@ -802,13 +762,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       }
       const detail = (await questionDetail(source.id))!;
       const step = detail.real.find((s) => s.skills.some((t) => t.skillId === skill.id))!;
-      try {
-        questionId = await writePractice(detail.question, step, detail.courseName, [skill]);
-        generated = true;
-      } catch (err) {
-        if (err instanceof TutorError) return c.json({ error: err.message }, 502);
-        throw err;
-      }
+      questionId = await writePractice(detail.question, step, detail.courseName, [skill]);
+      generated = true;
     }
     const created = await startAttempt({ ownerId: user.id, questionId, focusSkillId: skill.id });
     return c.json({ ...created, generated }, 201);
@@ -816,10 +771,9 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
 
   /** The smallest practicable question in the course that uses one of these skills. */
   async function smallerFromBank(userId: string, courseId: string, skillIds: string[], exclude: string[], maxSteps: number) {
-    const realSteps = realStepCount;
     const triedBefore = sql<number>`(select count(*)::int from ${attempts} where ${attempts.questionId} = ${questions.id})`;
     const rows = await db
-      .select({ id: questions.id, realSteps, triedBefore })
+      .select({ id: questions.id, realSteps: realStepCount, triedBefore })
       .from(questions)
       .innerJoin(documents, eq(documents.id, questions.documentId))
       .where(
@@ -827,7 +781,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
           eq(questions.ownerId, userId),
           eq(documents.courseId, courseId),
           notInArray(questions.id, exclude),
-          or(eq(questions.status, "reviewed"), eq(questions.origin, "practice")),
+          practicable,
           sql`exists (select 1 from ${steps} join ${stepSkills} on ${stepSkills.stepId} = ${steps.id}
                       where ${steps.questionId} = ${questions.id} and not ${steps.isDecoy}
                       and ${inArray(stepSkills.skillId, skillIds)})`,
@@ -886,19 +840,12 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       )
       .limit(1);
     if (!checked) return c.json({ error: "Check your answer against the goal first." }, 409);
-    const [updated] = await db
-      .update(attempts)
-      .set({ stage: "done", confidence: input.data.confidence, finishedAt: new Date(), updatedAt: new Date() })
-      .where(eq(attempts.id, w.attempt.id))
-      .returning();
-    return c.json(await view(updated!));
+    const now = new Date();
+    const updated = await updateAttempt(w.attempt.id, { stage: "done", confidence: input.data.confidence, finishedAt: now, updatedAt: now });
+    return c.json(await view(updated));
   });
 }
 
-/**
- * Grades an outline order. Feedback gets more specific with each try:
- * first only counts, then which lines are in place, then which lines don't belong.
- */
 /**
  * Grades the unit step: right if the student checked exactly the units the
  * question uses, partly if they found some of them, wrong otherwise. The
@@ -921,6 +868,10 @@ export function gradeUnits(picked: string[], answer: string[]) {
   return { verdict: right.length ? ("partly" as const) : ("incorrect" as const), feedback: `${uses} ${notes.join(" ")}` };
 }
 
+/**
+ * Grades an outline order. Feedback gets more specific with each try:
+ * first only counts, then which lines are in place, then which lines don't belong.
+ */
 export function gradeOutline(stepIds: string[], realIds: string[], decoyIds: Set<string>, attempt: number) {
   const correct = stepIds.length === realIds.length && stepIds.every((id, i) => id === realIds[i]);
   if (correct) {

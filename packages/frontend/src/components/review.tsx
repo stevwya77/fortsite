@@ -5,6 +5,8 @@ import { inputClass, textareaClass } from '@/components/form'
 import { InlineText, RichText } from '@/components/rich-text'
 import { ANSWER_FORMATS } from '@/lib/answers'
 import { json, useApi, type Question, type Skill, type Step, type StudyDocument } from '@/lib/api'
+import { bySkillOrder } from '@/lib/utils'
+import { useAction } from '@/lib/use-action'
 
 /** Review the questions the AI pulled out of one document, fixing anything it got wrong. */
 export function Review({
@@ -98,13 +100,10 @@ function QuestionCard({
   // reviewing a question doesn't spoil practicing it later.
   const [showAnswer, setShowAnswer] = useState(false)
   const [draft, setDraft] = useState(question)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
 
   async function save(q: Question, status: Question['status']) {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       const { question: saved } = await api<{ question: Question }>(
         `/questions/${q.id}`,
         json('PUT', {
@@ -121,21 +120,15 @@ function QuestionCard({
       onSaved(saved)
       setDraft(saved)
       setEditing(false)
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   async function remove() {
     if (!window.confirm(`Delete question ${question.label}?`)) return
-    try {
+    await run(async () => {
       await api(`/questions/${question.id}`, { method: 'DELETE' })
       onDeleted()
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   const skillName = (id: string) => skills.find((s) => s.id === id)?.name ?? 'Unknown skill'
@@ -319,7 +312,7 @@ function QuestionEditor({
     }
   }
 
-  const byLayer = [...skills].sort((a, b) => a.layer - b.layer || a.name.localeCompare(b.name))
+  const byLayer = [...skills].sort(bySkillOrder)
 
   return (
     <div className="flex flex-col gap-4">

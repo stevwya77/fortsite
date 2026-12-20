@@ -36,3 +36,7 @@ export function weightSourceText(source: WeightSource | null) {
   }. A rubric would be more exact.`
 }
 
+
+/** Sorts skills foundations first, then by name. */
+export const bySkillOrder = (a: { layer: number; name: string }, b: { layer: number; name: string }) =>
+  a.layer - b.layer || a.name.localeCompare(b.name)

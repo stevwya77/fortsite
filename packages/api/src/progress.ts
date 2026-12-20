@@ -1,10 +1,10 @@
 import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { schema, type Db } from "./db";
-import type { Env } from "./http";
+import type { CurrentUser, Env } from "./http";
 import { computeProgress, isDue, MASTERED, reviewDate, type SkillProgress } from "./mastery";
 import { studentToday, studyPlan } from "./plan";
-import { courseSkills, groupBy, ownedCourse, realStepCount } from "./queries";
+import { courseSkills, groupBy, ownedCourse, practicable, realStepCount } from "./queries";
 
 // Progress (milestone 4): per-skill mastery for the skill map, and the "next up"
 // list that chooses what to practice. Both are computed from the student's
@@ -80,7 +80,7 @@ export async function practiceCandidates(db: Db, userId: string, courseId: strin
       and(
         eq(questions.ownerId, userId),
         eq(documents.courseId, courseId),
-        sql`(${questions.status} = 'reviewed' or ${questions.origin} = 'practice')`,
+        practicable,
       ),
     );
   const usable = rows.filter((r) => r.realSteps > 0);
@@ -325,7 +325,7 @@ export function planNext(
   return items;
 }
 
-type Deps = { db: Db; currentUser: (authUserId: string) => Promise<schema.User> };
+type Deps = { db: Db; currentUser: CurrentUser };
 
 export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
   // Everything the Study tab shows, in one request: mastery for every skill in

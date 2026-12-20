@@ -1,8 +1,12 @@
 import type { Context } from "hono";
 import type { z } from "zod";
+import type { schema } from "./db";
 
 /** Hono's per-request variables: the signed-in user's Clerk ID, set by the auth middleware. */
 export type Env = { Variables: { authUserId: string } };
+
+/** Finds the signed-in student's row, creating it on first visit (app.ts). */
+export type CurrentUser = (authUserId: string) => Promise<schema.User>;
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

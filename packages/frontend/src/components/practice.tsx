@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { textareaClass } from '@/components/form'
 import { InlineText, RichText } from '@/components/rich-text'
 import { ANSWER_FORMATS } from '@/lib/answers'
+import { useAction } from '@/lib/use-action'
 import { whenDue } from '@/lib/utils'
 import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type Verdict } from '@/lib/api'
 
@@ -48,7 +49,7 @@ export function Practice({
 }) {
   const api = useApi()
   const [view, setView] = useState<AttemptView | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { error, setError, run } = useAction()
 
   const load = useCallback(async () => {
     try {
@@ -56,7 +57,7 @@ export function Practice({
     } catch (err) {
       setError((err as Error).message)
     }
-  }, [api, attemptId])
+  }, [api, attemptId, setError])
 
   useEffect(() => {
     load()
@@ -68,13 +69,10 @@ export function Practice({
   const finished = attempt.stage === 'done'
 
   async function goTo(stage: Stage) {
-    setError(null)
-    try {
+    await run(async () => {
       setView(await api<AttemptView>(`/attempts/${attemptId}/stage`, json('POST', { stage })))
       window.scrollTo({ top: 0, behavior: 'smooth' })
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   const addResponse = (r: StageResponse) => setView((v) => v && { ...v, responses: [...v.responses, r] })
@@ -251,22 +249,15 @@ function UnitStage({
 }) {
   const api = useApi()
   const [picked, setPicked] = useState<string[]>(unit.picked ?? [])
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const answer = unit.answer
   const toggle = (u: string) => setPicked((p) => (p.includes(u) ? p.filter((x) => x !== u) : [...p, u]))
 
   async function check() {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       const res = await api<{ view: AttemptView }>(`/attempts/${view.attempt.id}/unit`, json('POST', { units: picked }))
       onChanged(res.view)
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (
@@ -339,25 +330,18 @@ function UnpackStage({
   const api = useApi()
   const [goal, setGoal] = useState(view.attempt.goalNote)
   const [givens, setGivens] = useState(view.attempt.givensNote)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const saved = !!view.attempt.goalNote && goal === view.attempt.goalNote && givens === view.attempt.givensNote
 
   async function submit() {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       const { response } = await api<{ response: StageResponse }>(
         `/attempts/${view.attempt.id}/unpack`,
         json('POST', { goal, givens }),
       )
       onResponse(response)
       onSaved()
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (
@@ -405,8 +389,7 @@ function OutlineStage({
   const api = useApi()
   const [chosen, setChosen] = useState<string[]>([])
   const [marks, setMarks] = useState<Mark[] | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
     useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 6 } }),
@@ -425,9 +408,7 @@ function OutlineStage({
   }
 
   async function check() {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       const res = await api<{ response: StageResponse; marks: Mark[] | null; correct: boolean }>(
         `/attempts/${view.attempt.id}/outline`,
         json('POST', { stepIds: chosen }),
@@ -435,20 +416,14 @@ function OutlineStage({
       onResponse(res.response)
       setMarks(res.marks)
       if (res.correct) onChanged(await api<AttemptView>(`/attempts/${view.attempt.id}`))
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   async function reveal() {
     if (!window.confirm('Show the outline? Trying a bit longer helps it stick, but it’s fine to look.')) return
-    try {
+    await run(async () => {
       onChanged(await api<AttemptView>(`/attempts/${view.attempt.id}/outline/reveal`, { method: 'POST' }))
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   if (view.attempt.outlineDone) {
@@ -596,18 +571,15 @@ function SolveStage({
 }) {
   const api = useApi()
   const [branching, setBranching] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { error, run } = useAction()
 
   async function smaller(step: number) {
     setBranching(step)
-    setError(null)
-    try {
+    const ok = await run(async () => {
       const res = await api<AttemptView>(`/attempts/${view.attempt.id}/smaller`, json('POST', { step }))
       onOpen(res.attempt.id)
-    } catch (err) {
-      setError((err as Error).message)
-      setBranching(null)
-    }
+    })
+    if (!ok) setBranching(null)
   }
 
   return (
@@ -664,17 +636,14 @@ function CheckStage({
 }) {
   const api = useApi()
   const [confidence, setConfidence] = useState<number | null>(null)
-  const [error, setError] = useState<string | null>(null)
+  const { error, run } = useAction()
   const exact = view.question.answerKind !== 'none'
   const checked = view.responses.some((r) => r.stage === 'check' && r.kind === 'submit')
 
   async function finish() {
-    setError(null)
-    try {
+    await run(async () => {
       onFinished(await api<AttemptView>(`/attempts/${view.attempt.id}/finish`, json('POST', { confidence })))
-    } catch (err) {
-      setError((err as Error).message)
-    }
+    })
   }
 
   return (
@@ -751,20 +720,17 @@ function WorkPanel({
   const api = useApi()
   const [text, setText] = useState('')
   const [photo, setPhoto] = useState<File | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   const fileInput = useRef<HTMLInputElement>(null)
   const responses = view.responses.filter((r) => r.stage === stage && r.step === step)
 
   async function submit() {
-    setBusy(true)
-    setError(null)
     const form = new FormData()
     form.append('stage', stage)
     if (step !== null) form.append('step', String(step))
     form.append('text', text)
     if (photo) form.append('photo', photo)
-    try {
+    await run(async () => {
       const { response } = await api<{ response: StageResponse }>(`/attempts/${view.attempt.id}/work`, {
         method: 'POST',
         body: form,
@@ -772,11 +738,7 @@ function WorkPanel({
       onResponse(response)
       setPhoto(null)
       if (fileInput.current) fileInput.current.value = ''
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (
@@ -837,26 +799,19 @@ function HintButton({
   onResponse: (r: StageResponse) => void
 }) {
   const api = useApi()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { busy, error, run } = useAction()
   if (!view.tutorAvailable) return null
   const used = view.responses.filter((r) => r.kind === 'hint' && r.stage === stage && r.step === step).length
   if (used >= 3) return <span className="text-xs text-muted-foreground">No hints left here</span>
 
   async function ask() {
-    setBusy(true)
-    setError(null)
-    try {
+    await run(async () => {
       const { response } = await api<{ response: StageResponse }>(
         `/attempts/${view.attempt.id}/hint`,
         json('POST', { stage, step }),
       )
       onResponse(response)
-    } catch (err) {
-      setError((err as Error).message)
-    } finally {
-      setBusy(false)
-    }
+    })
   }
 
   return (

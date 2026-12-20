@@ -25,9 +25,10 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 - `packages/api/src/practice.ts`: the solving flow routes (attempts, the five stages, hints, smaller problems). `src/tutor.ts`: the AI tutor that checks work and gives hints, also built on `ai.ts` and passed to `createApp` as `tutor` (tests use `fakeTutor()`). `src/automata.ts`: exact DFA, NFA and regex checks, no AI.
 - `packages/api/src/mastery.ts`: knowledge tracing and FSRS review scheduling, plain functions computed from `skill_evidence` and finished attempts (nothing derived is stored). `src/progress.ts`: the Study tab route (skill map and "next up" in one response) and `planNext`. Evidence is recorded in `practice.ts` on the first checked try at each solve step.
 - `packages/api/src/plan.ts`: study modes. The course plan (syllabus weeks, exams, rubric weights), its routes, and `studyPlan`, which turns the mode into what `planNext` may practice and how it ranks. `src/course-docs.ts`: the AI reading of a syllabus or rubric, offered through the extractor (`readSyllabus`, `readRubric`).
-- `packages/api/src/queries.ts`: database helpers shared by the route files (`ownedCourse`, `courseSkills`, `insertSteps`, `groupBy`). Save steps with `insertSteps` so a question's lines go in two queries, not one per row.
+- `packages/api/src/queries.ts`: database helpers shared by the route files: the `owned*` lookups (course, document, question, skill; null means 404), `skillsInCourse`, `courseSkills`, `resolveSkills` (saves the AI's skill names), `insertSteps`, `groupBy`. Use these rather than writing the query again. Save steps with `insertSteps` so a question's lines go in two queries, not one per row.
 - `packages/api/src/auth.ts`: Clerk token check. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
-- `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request.
+- `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request. `src/lib/use-action.ts`: `useAction()` gives a button its busy flag and error message.
+- A `TutorError` thrown in a route becomes a 502 with its message (`app.onError`), so routes don't catch it themselves.
 - `infra/`: SST resources and secrets. `sst.config.ts`: app config.
 
 ## Rules
