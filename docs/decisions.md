@@ -2,6 +2,22 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-20: Study modes share one session builder
+**Options:** separate session builders for cram and study along; one builder ("next up") that each mode narrows and reorders.
+**Why:** The build plan's "done when" is that both modes build a session from the same bank. One builder keeps the concept doc's order (unfinished, due reviews, weak skills, new questions) and the prerequisite tracing in both modes. Study along limits it to skills from weeks that have started and tries the newest week's questions first. Cram limits it to what the next exam covers and ranks by exam share times what's left to learn, as the concept doc says. Study along is the default, and without a syllabus it opens everything, so the syllabus stays optional (the backlog's "offer, never require").
+
+### 2026-12-20: Exam weights: rubric, then past exams, then practice exams, computed when asked
+**Why:** That's the concept doc's order. A rubric's points are stored, since they come from a document the student can correct. Weights from exams are computed from the reviewed questions' points and skills, like mastery, so fixing a question's tags or points changes them at once. Each past exam counts equally so one long exam doesn't drown out the rest; a question's points are split evenly between its skills, since the app can't tell which skill carries more of them. When several rubrics are uploaded, the newest one with points is used.
+
+### 2026-12-20: The next exam pulls reviews forward to a fifth of the time left
+**Why:** The concept doc cites Cepeda et al.: for a test some time away, the best gap between reviews is about 20% of the time until the test. FSRS schedules for long-term memory, so a review it plans after the exam is moved to when the gap since the skill was last practiced reaches 20% of the time from then to the exam (at least a day). Reviews FSRS already puts before the exam stay where they are. It applies in both modes, which covers study along's "reviews timed to each exam date".
+
+### 2026-12-20: A skill's week falls back to its unit, and unknown skills are never held back
+**Why:** The syllabus maps topics to the skills that existed when it was read, but the AI keeps adding skills as it splits exams. Rather than hide those forever in study along mode, a skill no week lists takes the first week of its unit's other skills, and a skill with no unit match stays open. Hiding something the app can't place would be worse than offering it early.
+
+### 2026-12-20: "Today" is the student's local date
+**Why:** Syllabus weeks and exams are calendar dates, and the server runs in UTC, so in the evening in the US the server's date is already tomorrow. The browser sends its local date, and the API accepts it when it's within a day of its own.
+
 ### 2026-12-14: The progress view is a zoomable map of units, not a pyramid
 **Options:** a tapered pyramid of layers; blocks nested by prerequisites; a zoomable map of the course's units, each holding its skills.
 **Why:** Steph chose the unit map. The CS103 graph isn't pyramid-shaped (some upper layers have more skills than the base), so a pyramid either wrapped into uneven rows or squeezed names until they were unreadable, worst on a phone. Nesting by prerequisites repeats shared foundations: Direct proof would sit inside a dozen parents. Units nest cleanly, so each skill appears once. Zoomed out, each unit shows a small tile per skill, so cracks are visible from the top; zoomed in, skills are listed foundations first, and each skill links to what it builds on. Skills got a `unit` (migration 0006 fills it in for starter-graph skills). The AI picks one for skills it adds, and the student can change it. This replaces the earlier "pyramid is the Study tab" entry's picture; the Study tab itself stays.

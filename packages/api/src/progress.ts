@@ -2,12 +2,14 @@ import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { schema, type Db } from "./db";
 import type { Env } from "./http";
-import { computeProgress, isDue, MASTERED, type SkillProgress } from "./mastery";
+import { computeProgress, isDue, MASTERED, reviewDate, type SkillProgress } from "./mastery";
+import { studentToday, studyPlan } from "./plan";
 import { courseSkills, groupBy, ownedCourse, realStepCount } from "./queries";
 
 // Progress (milestone 4): per-skill mastery for the skill map, and the "next up"
 // list that chooses what to practice. Both are computed from the student's
-// skill evidence and finished attempts by src/mastery.ts.
+// skill evidence and finished attempts by src/mastery.ts. Since milestone 5 the
+// course's study mode (src/plan.ts) narrows and reorders "next up".
 
 const { attempts, documents, questions, skillEvidence, stageResponses, stepSkills, steps } = schema;
 
@@ -149,22 +151,51 @@ export type NextItem = {
   attemptId: string | null;
 };
 
+export type PlanOptions = {
+  limits?: { continue: number; review: number; learn: number; new: number };
+  /** Skills the session may practice. Questions that use any other skill are left out. Null for all. */
+  allowed?: Set<string> | null;
+  /** Cram mode: each skill's share of the exam, to rank by share times what's left to learn. */
+  weights?: Map<string, number> | null;
+  /** The next exam's date. Reviews that would land after it come sooner (see reviewDate). */
+  exam?: Date | null;
+  /** Study-along mode: the week each skill is first taught, so the newest material is tried first. */
+  weekOf?: Map<string, number> | null;
+};
+
+const LIMITS = { continue: 1, review: 3, learn: 3, new: 3 };
+
+/** Rounds a share of the exam to a whole percent for reasons, never showing 0. */
+const percent = (share: number) => `${Math.max(1, Math.round(share * 100))}%`;
+
 /**
  * What to practice next, in the order the concept doc's session builder uses:
  * anything left unfinished, then reviews that are due, then weak skills
  * (traced down to the lowest weak prerequisite), then questions not tried yet.
+ * The study mode (src/plan.ts) narrows and reorders it through `options`.
  */
 export function planNext(
-  skillList: SkillInfo[],
+  allSkills: SkillInfo[],
   progress: Map<string, SkillProgress>,
-  candidates: Candidate[],
+  allCandidates: Candidate[],
   now = new Date(),
-  limits = { continue: 1, review: 3, learn: 3, new: 3 },
+  options: PlanOptions = {},
 ): NextItem[] {
+  const limits = options.limits ?? LIMITS;
+  const allowed = options.allowed ?? null;
+  const exam = options.exam ?? null;
+  const skillList = allowed ? allSkills.filter((s) => allowed.has(s.id)) : allSkills;
+  const candidates = allowed ? allCandidates.filter((c) => c.skillIds.every((id) => allowed.has(id))) : allCandidates;
   const byId = new Map(skillList.map((s) => [s.id, s]));
   const name = (id: string) => byId.get(id)?.name ?? "a skill";
   const list = (ids: string[]) =>
     ids.length <= 2 ? ids.map(name).join(" and ") : `${ids.slice(0, 2).map(name).join(", ")} and ${ids.length - 2} more`;
+  const known = (id: string) => progress.get(id)?.known ?? 0;
+  const phase = (id: string) => progress.get(id)?.phase ?? "new";
+  const weights = options.weights?.size ? options.weights : null;
+  const weight = (id: string) => weights?.get(id) ?? 0;
+  /** How much of the exam is still to be won on a skill. */
+  const gain = (id: string) => weight(id) * (1 - known(id));
   const items: NextItem[] = [];
   const used = new Set<string>();
   const item = (c: Candidate, kind: NextItem["kind"], reason: string): NextItem => {
@@ -181,8 +212,8 @@ export function planNext(
     };
   };
 
-  // 1. Unfinished questions, most recent first.
-  for (const c of candidates
+  // 1. Unfinished questions, most recent first, whatever the mode.
+  for (const c of allCandidates
     .filter((c) => c.openAttemptId)
     .sort((a, b) => lastTime(b) - lastTime(a))
     .slice(0, limits.continue)) {
@@ -191,9 +222,10 @@ export function planNext(
 
   // 2. Due reviews. Each pick is the question covering the most due skills, so
   // one question reviews several; ties go to the one practiced longest ago.
+  const dueAt = (id: string) => reviewDate(progress.get(id)!, exam)!.getTime();
   const due = skillList
-    .filter((s) => isDue(progress.get(s.id)!, now))
-    .sort((a, b) => progress.get(a.id)!.due!.getTime() - progress.get(b.id)!.due!.getTime())
+    .filter((s) => isDue(progress.get(s.id)!, now, exam))
+    .sort((a, b) => dueAt(a.id) - dueAt(b.id))
     .map((s) => s.id);
   const left = new Set(due);
   let reviews = 0;
@@ -205,14 +237,13 @@ export function planNext(
       .sort((a, b) => b.covers.length - a.covers.length || lastTime(a.c) - lastTime(b.c) || a.c.realSteps - b.c.realSteps)[0];
     if (!best) break;
     for (const id of best.covers) left.delete(id);
-    items.push(item(best.c, "review", `Review due: ${list(best.covers)}.`));
+    const early = exam && best.covers.some((id) => progress.get(id)!.due!.getTime() > now.getTime());
+    items.push(item(best.c, "review", `Review due${early ? " before your exam" : ""}: ${list(best.covers)}.`));
     reviews++;
   }
 
   // 3. Weak skills. A weak skill that builds on another weak skill sends the
   // student down to that one first; a prerequisite never practiced gets a quick check.
-  const known = (id: string) => progress.get(id)?.known ?? 0;
-  const phase = (id: string) => progress.get(id)?.phase ?? "new";
   function root(id: string, seen = new Set<string>()): { id: string; via: string | null; check: boolean } {
     seen.add(id);
     // Only prerequisites the bank can practice: a skill no question uses can't be checked.
@@ -232,9 +263,10 @@ export function planNext(
     if (unseen) return { id: unseen, via: id, check: true };
     return { id, via: null, check: false };
   }
+  // Foundations first; in cram mode, the most exam points still to win first.
   const weakSkills = skillList
     .filter((s) => phase(s.id) === "learn")
-    .sort((a, b) => a.layer - b.layer || known(a.id) - known(b.id));
+    .sort((a, b) => (weights ? gain(b.id) - gain(a.id) : 0) || a.layer - b.layer || known(a.id) - known(b.id));
   const targets = new Map<string, { via: string | null; check: boolean }>();
   for (const s of weakSkills) {
     const r = root(s.id);
@@ -246,11 +278,13 @@ export function planNext(
     const pick = pickForSkill(candidates.filter((c) => !used.has(c.id)), skillId, now);
     if (pick) used.add(pick.id);
     const pct = Math.round(known(skillId) * 100);
-    const reason = check
+    let reason = check
       ? `Quick check: ${name(via!)} builds on ${name(skillId)}, which you haven't practiced yet.`
       : via
         ? `${name(via)} builds on ${name(skillId)} (${pct}% sure you know it), so start there.`
         : `Weak skill: ${name(skillId)} (${pct}% sure you know it, ${Math.round(MASTERED * 100)}% is mastered).`;
+    const share = weight(via ?? skillId);
+    if (share > 0) reason += ` ${name(via ?? skillId)} is worth about ${percent(share)} of the exam.`;
     items.push({
       kind: "learn",
       questionId: pick?.id ?? null,
@@ -265,13 +299,28 @@ export function planNext(
   }
 
   // 4. Questions never tried: try first, then drill. Foundations first, then
-  // the fewest steps. AI-written practice problems are for drilling, so they're left out.
+  // the fewest steps; in cram mode, the most exam points to win first; in
+  // study-along mode, the newest week's material first. AI-written practice
+  // problems are for drilling, so they're left out.
   const layerOf = (c: Candidate) => Math.max(0, ...c.skillIds.map((id) => byId.get(id)?.layer ?? 0));
+  const weekOf = options.weekOf?.size ? options.weekOf : null;
+  const latestWeek = (c: Candidate) => Math.max(0, ...c.skillIds.map((id) => weekOf?.get(id) ?? 0));
+  const gainOf = (c: Candidate) => c.skillIds.reduce((sum, id) => sum + gain(id), 0);
+  const shareOf = (c: Candidate) => c.skillIds.reduce((sum, id) => sum + weight(id), 0);
   for (const c of candidates
     .filter((c) => !used.has(c.id) && !c.lastAttemptAt && c.origin === "exam")
-    .sort((a, b) => layerOf(a) - layerOf(b) || a.realSteps - b.realSteps)
+    .sort(
+      (a, b) =>
+        (weights ? gainOf(b) - gainOf(a) : 0) ||
+        (weekOf ? latestWeek(b) - latestWeek(a) : 0) ||
+        layerOf(a) - layerOf(b) ||
+        a.realSteps - b.realSteps,
+    )
     .slice(0, limits.new)) {
-    items.push(item(c, "new", c.skillIds.length ? `New question using ${list(c.skillIds)}.` : "New question."));
+    let reason = c.skillIds.length ? `New question using ${list(c.skillIds)}.` : "New question.";
+    if (weights && shareOf(c) > 0) reason += ` Its skills are worth about ${percent(shareOf(c))} of the exam.`;
+    else if (weekOf && latestWeek(c) > 0) reason += ` From week ${latestWeek(c)}.`;
+    items.push(item(c, "new", reason));
   }
   return items;
 }
@@ -280,7 +329,8 @@ type Deps = { db: Db; currentUser: (authUserId: string) => Promise<schema.User> 
 
 export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
   // Everything the Study tab shows, in one request: mastery for every skill in
-  // the course (the skill map), and what to practice next with the reason for each.
+  // the course (the skill map), the course's study mode and plan, and what to
+  // practice next with the reason for each. `today` is the browser's local date.
   app.get("/courses/:id/progress", async (c) => {
     const user = await currentUser(c.get("authUserId"));
     const course = await ownedCourse(db, user.id, c.req.param("id"));
@@ -289,14 +339,31 @@ export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
       courseSkills(db, course.id),
       practiceCandidates(db, user.id, course.id),
     ]);
-    const progress = await loadProgress(db, user.id, skillList.map((s) => s.id));
     const now = new Date();
+    const [progress, plan] = await Promise.all([
+      loadProgress(db, user.id, skillList.map((s) => s.id)),
+      studyPlan(db, user.id, course, skillList, studentToday(c.req.query("today"), now)),
+    ]);
+    const exam = plan.exam ? new Date(`${plan.exam.date}T00:00:00Z`) : null;
+    const inPlan = (id: string) => !plan.allowed || plan.allowed.has(id);
+    const sessionCandidates = candidates.filter((q) => q.skillIds.every(inPlan));
 
     const questionCount = new Map<string, number>();
     for (const q of candidates) for (const id of q.skillIds) questionCount.set(id, (questionCount.get(id) ?? 0) + 1);
-    const all = [...progress.values()];
+    const inScope = [...progress.values()].filter((p) => inPlan(p.skillId));
     return c.json({
       mastered: MASTERED,
+      plan: {
+        mode: plan.mode,
+        today: plan.today,
+        exam: plan.exam,
+        hasSyllabus: plan.hasSyllabus,
+        weekCount: plan.weekCount,
+        currentWeek: plan.currentWeek,
+        weightSource: plan.weightSource,
+        /** Skills held back: not taught yet (study-along), or not on the next exam (cram). */
+        heldBack: skillList.filter((s) => !inPlan(s.id)).length,
+      },
       skills: skillList.map((s) => {
         const p = progress.get(s.id)!;
         return {
@@ -306,22 +373,30 @@ export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
           evidence: p.evidence,
           correct: p.correct,
           lastPracticedAt: p.lastPracticedAt,
-          due: p.due,
-          overdue: isDue(p, now),
+          due: reviewDate(p, exam),
+          overdue: isDue(p, now, exam),
           stability: p.stability,
           reviews: p.reviews,
           lapses: p.lapses,
           confidentMiss: p.confidentMiss,
           questionCount: questionCount.get(s.id) ?? 0,
+          week: plan.weekOf.get(s.id) ?? null,
+          inPlan: inPlan(s.id),
+          examShare: plan.weights?.get(s.id) ?? null,
         };
       }),
       next: {
-        items: planNext(skillList, progress, candidates, now),
+        items: planNext(skillList, progress, candidates, now, {
+          allowed: plan.allowed,
+          weights: plan.weights,
+          exam,
+          weekOf: plan.mode === "study_along" ? plan.weekOf : null,
+        }),
         counts: {
-          due: all.filter((p) => isDue(p, now)).length,
-          weak: all.filter((p) => p.phase === "learn").length,
-          untried: candidates.filter((q) => !q.lastAttemptAt && q.origin === "exam").length,
-          practicable: candidates.length,
+          due: inScope.filter((p) => isDue(p, now, exam)).length,
+          weak: inScope.filter((p) => p.phase === "learn").length,
+          untried: sessionCandidates.filter((q) => !q.lastAttemptAt && q.origin === "exam").length,
+          practicable: sessionCandidates.length,
         },
       },
     });

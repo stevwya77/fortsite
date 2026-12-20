@@ -24,7 +24,47 @@ export type StudyDocument = {
   createdAt: string
 }
 
-export type Course = { id: string; name: string; createdAt: string }
+/** study_along follows the syllabus week by week; cram ranks the bank by what the next exam is worth. */
+export type StudyMode = 'study_along' | 'cram'
+
+export type Course = { id: string; name: string; mode: StudyMode; createdAt: string }
+
+export type SyllabusWeek = {
+  id?: string
+  week: number
+  /** YYYY-MM-DD, the week's first class day. */
+  startsOn: string | null
+  title: string
+  topics: string
+  skillIds: string[]
+}
+
+export type CourseExam = { id: string; name: string; date: string; throughWeek: number | null }
+
+export type WeightSource = { kind: 'rubric' | 'exam' | 'practice_exam'; documents: number; title: string | null }
+
+/** Everything the Plan tab edits. */
+export type CoursePlan = {
+  mode: StudyMode
+  weeks: SyllabusWeek[]
+  exams: CourseExam[]
+  rubrics: { documentId: string; title: string; read: boolean; weights: { skillId: string; points: number }[] }[]
+  /** The exam weights cram mode uses, from the best source there is. */
+  weights: { source: WeightSource; shares: { skillId: string; share: number }[] } | null
+}
+
+/** The study mode's summary on the Study tab. */
+export type PlanSummary = {
+  mode: StudyMode
+  today: string
+  exam: (CourseExam & { daysLeft: number }) | null
+  hasSyllabus: boolean
+  weekCount: number
+  currentWeek: SyllabusWeek | null
+  weightSource: WeightSource | null
+  /** Skills left out of this mode's sessions: not taught yet, or not on the next exam. */
+  heldBack: number
+}
 export type Starter = { id: string; label: string; skillCount: number }
 
 export type Skill = {
@@ -159,6 +199,12 @@ export type SkillProgress = {
   /** Last time, a step using this skill was wrong while the student felt sure. */
   confidentMiss: boolean
   questionCount: number
+  /** The syllabus week that teaches it, if known. */
+  week: number | null
+  /** False when the mode holds it back: not taught yet, or not on the next exam. */
+  inPlan: boolean
+  /** Cram mode: its share of the next exam, 0 to 1. */
+  examShare: number | null
 }
 
 export type NextItem = {

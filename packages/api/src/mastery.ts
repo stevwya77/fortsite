@@ -165,6 +165,22 @@ export function computeProgress(
   return result;
 }
 
-/** A mastered skill whose review date has come. */
-export const isDue = (p: SkillProgress, now = new Date()) =>
-  (p.phase === "secure" || p.phase === "maintain") && p.due !== null && p.due.getTime() <= now.getTime();
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * When a mastered skill should next be reviewed. FSRS plans for the long run;
+ * with an exam coming, a review that would land after it is pulled forward,
+ * so the gap since the skill was last practiced is about 20% of the time from
+ * then to the exam (the best gap found by Cepeda et al. 2008), and at least a day.
+ */
+export function reviewDate(p: SkillProgress, exam: Date | null = null): Date | null {
+  if (!p.due) return null;
+  if (!exam || !p.lastPracticedAt || p.due.getTime() <= exam.getTime()) return p.due;
+  const last = p.lastPracticedAt.getTime();
+  const gap = Math.max(DAY_MS, 0.2 * (exam.getTime() - last));
+  return new Date(Math.min(p.due.getTime(), last + gap));
+}
+
+/** A mastered skill whose review date (pulled forward for an exam, if one is given) has come. */
+export const isDue = (p: SkillProgress, now = new Date(), exam: Date | null = null) =>
+  (p.phase === "secure" || p.phase === "maintain") && (reviewDate(p, exam)?.getTime() ?? Infinity) <= now.getTime();

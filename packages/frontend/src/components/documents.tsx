@@ -24,17 +24,29 @@ const termLabel = (doc: Pick<StudyDocument, 'season' | 'year'>) =>
 
 /** Types the AI can read. HEIC photos need converting to JPEG first. */
 const SPLITTABLE = new Set(['application/pdf', 'image/png', 'image/jpeg', 'image/webp'])
+
+/** A syllabus or rubric is read into the course plan, not split into questions. */
+const isPlanFile = (doc: StudyDocument) => doc.kind === 'syllabus' || doc.kind === 'rubric'
+
+function readLabel(doc: StudyDocument) {
+  if (doc.kind === 'syllabus') return doc.extractionStatus === 'idle' ? 'Read syllabus' : 'Read again'
+  if (doc.kind === 'rubric') return doc.extractionStatus === 'idle' ? 'Read rubric' : 'Read again'
+  return doc.extractionStatus === 'idle' ? 'Split into questions' : 'Split again'
+}
 const POLL_MS = 5000
 
 export function Documents({
   course,
   courses,
   onReview,
+  onPlan,
   onSkillsChanged,
 }: {
   course: Course
   courses: Course[]
   onReview: (documentId: string) => void
+  /** Opens the Plan tab, where a syllabus's weeks and a rubric's points are reviewed. */
+  onPlan: () => void
   onSkillsChanged: () => void
 }) {
   const api = useApi()
@@ -122,7 +134,9 @@ export function Documents({
         <h2 className="font-heading text-lg font-semibold">Files for {course.name}</h2>
         <p className="text-sm text-muted-foreground">
           Only you can see these. Use <strong>Split into questions</strong> to have the AI pull out each question, its
-          solution steps and the skills it uses. It takes a minute or two per exam. Then review what it found.
+          solution steps and the skills it uses. It takes a minute or two per exam. Then review what it found. A
+          syllabus (optional) lets the app follow the class week by week, and a rubric tells cram mode what the exam is
+          worth; the AI reads them into your Plan.
         </p>
         {error && <p className="text-sm text-destructive">{error}</p>}
         {documents === null ? (
@@ -142,18 +156,25 @@ export function Documents({
                   <SplitStatus doc={doc} />
                 </div>
                 <div className="flex shrink-0 flex-wrap justify-end gap-2">
-                  {doc.extractionStatus !== 'idle' && (
-                    <Button size="sm" onClick={() => onReview(doc.id)}>
-                      Review questions
-                    </Button>
-                  )}
+                  {doc.extractionStatus !== 'idle' &&
+                    (isPlanFile(doc) ? (
+                      doc.extractionStatus === 'done' && (
+                        <Button size="sm" onClick={onPlan}>
+                          Review in Plan
+                        </Button>
+                      )
+                    ) : (
+                      <Button size="sm" onClick={() => onReview(doc.id)}>
+                        Review questions
+                      </Button>
+                    ))}
                   {SPLITTABLE.has(doc.contentType) && doc.extractionStatus !== 'running' && (
                     <Button
                       variant={doc.extractionStatus === 'done' ? 'outline' : 'default'}
                       size="sm"
                       onClick={() => split(doc)}
                     >
-                      {doc.extractionStatus === 'idle' ? 'Split into questions' : 'Split again'}
+                      {readLabel(doc)}
                     </Button>
                   )}
                   <Button variant="outline" size="sm" onClick={() => open(doc.id)}>
@@ -163,7 +184,7 @@ export function Documents({
                     variant="destructive"
                     size="sm"
                     disabled={doc.extractionStatus === 'running'}
-                    title={doc.extractionStatus === 'running' ? 'Wait until splitting finishes' : undefined}
+                    title={doc.extractionStatus === 'running' ? 'Wait until the AI finishes' : undefined}
                     onClick={() => remove(doc)}
                   >
                     Delete
@@ -286,6 +307,17 @@ function TermEditor({
 }
 
 function SplitStatus({ doc }: { doc: StudyDocument }) {
+  if (isPlanFile(doc)) {
+    if (doc.extractionStatus === 'running') return <p className="mt-1 text-xs font-medium">Reading… this takes about a minute.</p>
+    if (doc.extractionStatus === 'failed') return <p className="mt-1 text-xs text-destructive">Couldn't read it: {doc.extractionError}</p>
+    if (doc.extractionStatus === 'done' && doc.extractionError) {
+      return <p className="mt-1 text-xs text-destructive">The last read didn't finish, so the earlier plan is kept: {doc.extractionError}</p>
+    }
+    if (doc.extractionStatus === 'idle' && !SPLITTABLE.has(doc.contentType)) {
+      return <p className="mt-1 text-xs text-muted-foreground">HEIC photos can't be read yet. Upload a JPEG instead.</p>
+    }
+    return null
+  }
   if (doc.extractionStatus === 'running') {
     return (
       <p className="mt-1 text-xs font-medium">

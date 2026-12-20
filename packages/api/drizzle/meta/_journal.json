@@ -50,6 +50,13 @@
       "when": 1797224029196,
       "tag": "0006_skill_units",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797764665802,
+      "tag": "0007_study_modes",
+      "breakpoints": true
     }
   ]
 }

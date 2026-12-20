@@ -75,3 +75,50 @@ export async function insertSteps(db: Db, entries: { questionId: string; lines: 
   const tags = rows.flatMap((r) => [...r.skillIds].map((skillId) => ({ stepId: r.row.id, skillId })));
   if (tags.length) await db.insert(stepSkills).values(tags);
 }
+
+/** Skill names compare without case or extra spaces. */
+export const normalizeName = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ");
+const clampLayer = (layer: number) => Math.min(6, Math.max(1, Math.round(layer) || 1));
+
+export type NewSkill = { name: string; description: string; layer: number; unit: string; requires: string[] };
+
+/**
+ * Looks up a course's skills by name for saving the AI's output, after adding
+ * the new skills it proposed (marked "ai") and their prerequisites.
+ * `idOf` returns null for a name the course doesn't have.
+ */
+export async function resolveSkills(db: Db, courseId: string, newSkills: NewSkill[]) {
+  const existing = await db.select({ id: skills.id, name: skills.name }).from(skills).where(eq(skills.courseId, courseId));
+  const idByName = new Map(existing.map((s) => [normalizeName(s.name), s.id]));
+  const added = new Map<string, string>();
+  for (const s of newSkills) {
+    const key = normalizeName(s.name);
+    if (!key || idByName.has(key)) continue;
+    const [created] = await db
+      .insert(skills)
+      .values({
+        courseId,
+        name: s.name.trim().slice(0, 120),
+        description: s.description.trim(),
+        layer: clampLayer(s.layer),
+        unit: s.unit.trim().slice(0, 80),
+        source: "ai",
+      })
+      .onConflictDoNothing()
+      .returning({ id: skills.id });
+    if (!created) continue;
+    idByName.set(key, created.id);
+    added.set(key, created.id);
+  }
+  for (const s of newSkills) {
+    const id = added.get(normalizeName(s.name));
+    if (!id) continue;
+    for (const r of s.requires) {
+      const requiredId = idByName.get(normalizeName(r));
+      if (requiredId && requiredId !== id) {
+        await db.insert(skillPrerequisites).values({ skillId: id, requiresSkillId: requiredId }).onConflictDoNothing();
+      }
+    }
+  }
+  return { idOf: (name: string) => idByName.get(normalizeName(name)) ?? null };
+}

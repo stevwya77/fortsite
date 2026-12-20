@@ -3,10 +3,12 @@ import { Hono } from "hono";
 import { z } from "zod";
 import type { AuthProvider } from "./auth";
 import { schema, type Db } from "./db";
+import { CourseDocError } from "./course-docs";
 import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam, type QuestionExtractor } from "./extract";
 import { answerKeyError, type AnswerKind } from "./automata";
 import { readJson, UUID, type Env } from "./http";
 import { deletePhotos, photoKeys, practiceRoutes } from "./practice";
+import { planRoutes, saveRubric, saveSyllabus } from "./plan";
 import { progressRoutes } from "./progress";
 import {
   courseSkills as loadCourseSkills,
@@ -461,7 +463,18 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
     try {
       const existingSkills = await courseSkills(course.id);
       const bytes = await storage.get(doc.fileKey);
-      await extractor.extract(
+      if (doc.kind === "syllabus" || doc.kind === "rubric") {
+        // A syllabus or rubric isn't split into questions: the AI reads the
+        // course's weeks and exams, or the exam's points per skill (plan.ts).
+        const input = {
+          file: { bytes, contentType: doc.contentType },
+          courseName: course.name,
+          existingSkills,
+          term: [doc.season, doc.year].filter(Boolean).join(" ") || null,
+        };
+        if (doc.kind === "syllabus") await saveSyllabus(db, course.id, await extractor.readSyllabus(input));
+        else await saveRubric(db, doc.id, course.id, await extractor.readRubric(input));
+      } else await extractor.extract(
         { file: { bytes, contentType: doc.contentType }, kind: doc.kind, courseName: course.name, existingSkills, skipNumbers },
         async (part) => {
           const result = await saveExtraction(doc, course.id, part, { replaceDrafts: !resume && saved === 0 });
@@ -479,9 +492,9 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
       return c.json({ document: publicDocument(done) });
     } catch (err) {
       if (err instanceof DocumentGone) return c.json({ error: "This document was deleted while it was being split" }, 404);
-      let message =
-        err instanceof ExtractionError ? err.message : "Something went wrong while splitting this document";
-      if (!(err instanceof ExtractionError)) console.error(`Extraction failed: ${describeError(err)}`);
+      const safe = err instanceof ExtractionError || err instanceof CourseDocError;
+      let message = safe ? err.message : "Something went wrong while reading this document";
+      if (!safe) console.error(`Extraction failed: ${describeError(err)}`);
       // A run that saved some batches is "failed" so the next run finishes the
       // rest. One that saved nothing leaves earlier finished drafts as they were.
       const status = saved === 0 && doc.extractionStatus === "done" ? "done" : "failed";
@@ -762,6 +775,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 
   practiceRoutes(app, { db, storage, tutor, currentUser, userPrefix });
   progressRoutes(app, { db, currentUser });
+  planRoutes(app, { db, currentUser });
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError((err, c) => {
@@ -795,7 +809,7 @@ function publicDocument(doc: Document) {
 }
 
 function publicCourse(course: schema.Course) {
-  return { id: course.id, name: course.name, createdAt: course.createdAt };
+  return { id: course.id, name: course.name, mode: course.mode, createdAt: course.createdAt };
 }
 
 function publicSkill(skill: schema.Skill) {
