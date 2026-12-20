@@ -64,6 +64,13 @@
       "when": 1797766645176,
       "tag": "0008_unit_step",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1797800218535,
+      "tag": "0009_symbol_definitions",
+      "breakpoints": true
     }
   ]
 }

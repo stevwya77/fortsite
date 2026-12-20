@@ -20,7 +20,7 @@ import { InlineText, RichText } from '@/components/rich-text'
 import { ANSWER_FORMATS } from '@/lib/answers'
 import { useAction } from '@/lib/use-action'
 import { pct, whenDue } from '@/lib/utils'
-import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type Verdict } from '@/lib/api'
+import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type SymbolItem, type Verdict } from '@/lib/api'
 
 const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
   { id: 'unit', label: 'Unit', blurb: 'Before you start: which units does this question use? Check every one, including earlier units it builds on.' },
@@ -164,7 +164,7 @@ export function Practice({
                 <UnitStage view={view} unit={view.unit} onChanged={setView} onNext={() => goTo('unpack')} />
               )}
               {attempt.stage === 'unpack' && (
-                <UnpackStage view={view} onResponse={addResponse} onSaved={load} onNext={() => goTo('outline')} />
+                <UnpackStage view={view} onResponse={addResponse} onSaved={load} onChanged={setView} onNext={() => goTo('outline')} />
               )}
               {attempt.stage === 'outline' && (
                 <OutlineStage view={view} onResponse={addResponse} onChanged={setView} onNext={() => goTo('setup')} />
@@ -210,7 +210,8 @@ function PinnedNotes({ view }: { view: AttemptView }) {
   const [open, setOpen] = useState(() => window.matchMedia('(min-width: 768px)').matches)
   const setup = latestWork(responses, 'setup', null)
   const steps = (outline ?? []).map((_, i) => latestWork(responses, 'solve', i))
-  if (!attempt.goalNote && !attempt.givensNote) return null
+  const symbols = view.symbols.filter((s) => s.definition)
+  if (!attempt.goalNote && !attempt.givensNote && !symbols.length) return null
   return (
     <aside className="order-first flex flex-col gap-3 self-start rounded-lg border bg-muted/30 p-3 text-sm md:sticky md:top-4 md:order-none md:max-h-[calc(100svh-2rem)] md:overflow-y-auto">
       <button
@@ -230,6 +231,18 @@ function PinnedNotes({ view }: { view: AttemptView }) {
         {attempt.givensNote && (
           <Note title="Givens">
             <p className="whitespace-pre-wrap">{attempt.givensNote}</p>
+          </Note>
+        )}
+        {symbols.length > 0 && (
+          <Note title="Symbols">
+            <ul className="flex flex-col gap-1">
+              {symbols.map((s) => (
+                <li key={s.key} className="flex gap-2">
+                  <span className="w-5 shrink-0 text-center">{s.glyph}</span>
+                  <span className="whitespace-pre-wrap">{s.definition}</span>
+                </li>
+              ))}
+            </ul>
           </Note>
         )}
         {outline && (
@@ -374,11 +387,13 @@ function UnpackStage({
   view,
   onResponse,
   onSaved,
+  onChanged,
   onNext,
 }: {
   view: AttemptView
   onResponse: (r: StageResponse) => void
   onSaved: () => void
+  onChanged: (v: AttemptView) => void
   onNext: () => void
 }) {
   const api = useApi()
@@ -416,8 +431,135 @@ function UnpackStage({
         <HintButton view={view} stage="unpack" step={null} onResponse={onResponse} />
       </div>
       <Feedback responses={view.responses.filter((r) => r.stage === 'unpack')} />
+      <SymbolsSection view={view} onChanged={onChanged} />
       {saved && <NextButton onClick={onNext}>Next: outline</NextButton>}
     </div>
+  )
+}
+
+/**
+ * The optional part of unpack: the notation symbols code found in the
+ * question, to define in your own words before seeing the meaning. Closed by
+ * default; the small grey header lists the symbols still to define, so a
+ * glance shows whether it's worth opening. Symbols already known are left out
+ * by the API, and with none left the section isn't shown.
+ */
+function SymbolsSection({ view, onChanged }: { view: AttemptView; onChanged: (v: AttemptView) => void }) {
+  const [open, setOpen] = useState(false)
+  const { symbols } = view
+  if (!symbols.length) return null
+  const todo = symbols.filter((s) => s.definition === null)
+  return (
+    <div className="flex flex-col gap-2">
+      <button
+        className="flex items-center gap-1 self-start text-left text-xs text-muted-foreground hover:text-foreground"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
+        <ChevronDown className={`size-3 transition-transform ${open ? '' : '-rotate-90'}`} />
+        Define symbols (optional)
+        {todo.length > 0 && <span aria-label="Still to define"> · {todo.map((s) => s.glyph).join(' ')}</span>}
+      </button>
+      {open && (
+        <ul className="flex flex-col gap-2">
+          {symbols.map((s) => (
+            <SymbolCard key={s.key} attemptId={view.attempt.id} symbol={s} onChanged={onChanged} />
+          ))}
+        </ul>
+      )}
+    </div>
+  )
+}
+
+function SymbolCard({
+  attemptId,
+  symbol,
+  onChanged,
+}: {
+  attemptId: string
+  symbol: SymbolItem
+  onChanged: (v: AttemptView) => void
+}) {
+  const api = useApi()
+  const [text, setText] = useState(symbol.definition ?? '')
+  const [editing, setEditing] = useState(symbol.definition === null)
+  const { busy, error, run } = useAction()
+
+  async function send(path: string, body: unknown) {
+    await run(async () => {
+      const res = await api<{ view: AttemptView }>(`/attempts/${attemptId}/${path}`, json('POST', body))
+      onChanged(res.view)
+    })
+  }
+
+  return (
+    <li className="flex gap-3 rounded-md border p-2 text-sm">
+      <span className="w-8 shrink-0 text-center text-lg leading-7">{symbol.glyph}</span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        {editing ? (
+          <>
+            <textarea
+              className={textareaClass}
+              rows={2}
+              maxLength={2000}
+              value={text}
+              aria-label={`What ${symbol.glyph} means, in your own words`}
+              placeholder={`What does ${symbol.glyph} mean? Your own words.`}
+              onChange={(e) => setText(e.target.value)}
+            />
+            <div>
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={busy || !text.trim()}
+                onClick={async () => {
+                  await send('symbols', { symbol: symbol.key, text })
+                  setEditing(false)
+                }}
+              >
+                {busy ? 'Saving…' : 'Compare with the meaning'}
+              </Button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="whitespace-pre-wrap">
+              <span className="text-xs text-muted-foreground">Yours: </span>
+              {symbol.definition}
+            </p>
+            {symbol.meaning && (
+              <p className="rounded bg-muted/50 p-2">
+                <span className="text-xs text-muted-foreground">Meaning: </span>
+                {symbol.meaning}
+              </p>
+            )}
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-muted-foreground">Did yours match?</span>
+              <Button
+                size="xs"
+                variant={symbol.matched === true ? 'default' : 'outline'}
+                disabled={busy}
+                onClick={() => send(`symbols/${symbol.key}/mark`, { matched: true })}
+              >
+                <Check /> Yes
+              </Button>
+              <Button
+                size="xs"
+                variant={symbol.matched === false ? 'default' : 'outline'}
+                disabled={busy}
+                onClick={() => send(`symbols/${symbol.key}/mark`, { matched: false })}
+              >
+                Not quite
+              </Button>
+              <Button size="xs" variant="ghost" disabled={busy} onClick={() => setEditing(true)}>
+                Rewrite
+              </Button>
+            </div>
+          </>
+        )}
+        {error && <p className="text-xs text-destructive">{error}</p>}
+      </div>
+    </li>
   )
 }
 

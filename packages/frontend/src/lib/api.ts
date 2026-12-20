@@ -127,6 +127,14 @@ export type StageResponse = {
   createdAt: string
 }
 
+export type SymbolItem = {
+  key: string
+  glyph: string
+  definition: string | null
+  meaning: string | null
+  matched: boolean | null
+}
+
 /** Everything the practice screen needs for one attempt. Never includes the solution's work. */
 export type AttemptView = {
   attempt: {
@@ -171,6 +179,12 @@ export type AttemptView = {
     verdict: Verdict | null
     feedback: string | null
   } | null
+  /**
+   * Notation symbols in the question, for the optional part of unpack. Ones
+   * the student already knows are left out. `meaning` arrives only once they've
+   * written their own definition in this attempt; `matched` is their own mark.
+   */
+  symbols: SymbolItem[]
   outlineBank: { id: string; outline: string }[]
   outline: { outline: string; skills: { id: string; name: string }[] }[] | null
   responses: StageResponse[]
