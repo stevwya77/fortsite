@@ -190,11 +190,9 @@ export function Study({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm">
                     <span className="mr-2 rounded-full border px-1.5 text-xs font-medium">{KIND_LABEL[item.kind]}</span>
+                    {/* No unit or topic here: it would give away the question's unit step. */}
                     {item.label ? (
-                      <>
-                        Question {item.label}
-                        {item.topic && <span className="text-muted-foreground"> · {item.topic}</span>}
-                      </>
+                      <>Question {item.label}</>
                     ) : (
                       <>A short problem the AI writes for {name(item.skillId!)}</>
                     )}

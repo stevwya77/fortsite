@@ -264,7 +264,6 @@ export type NextItem = {
   questionId: string | null
   skillId: string | null
   label: string | null
-  topic: string | null
   skillIds: string[]
   reason: string
   attemptId: string | null

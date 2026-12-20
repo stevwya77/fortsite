@@ -208,6 +208,11 @@ describe("what's next", () => {
     expect(start.items.every((i: any) => i.kind === "new")).toBe(true);
     expect(start.items).toHaveLength(3);
     expect(start.counts).toMatchObject({ due: 0, weak: 0, untried: 3, practicable: 3 });
+    // A new question names no topic or skills: they'd give away its unit step.
+    for (const i of start.items) {
+      expect(i.topic).toBeUndefined();
+      expect(i.reason).toBe("New question, not tried yet.");
+    }
 
     // Question 1 twice, all right: contradiction is mastered (4 right), direct proof isn't (2).
     await workRight(ctx, byLabel("1").id, 3);
