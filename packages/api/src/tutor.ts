@@ -183,7 +183,7 @@ export function tutorOn(ai: Ask): Tutor {
     },
 
     async smallerProblem(input) {
-      const text = `Course: ${input.courseName}\n\nA student got stuck on one step of this question:\n${input.prompt}\n\nThe step: ${input.step.outline}\nSkills it uses: ${input.skills.join(", ") || "(not tagged)"}\n\nWrite a new, smaller problem that practices just this step's skill, at the same level, so the student can master it and return. It must be different from the original question (different objects or numbers), solvable in 2 to 4 steps, and must not give away the original question's answer. Give its solution as steps with short outline lines and full work, and two plausible but wrong outline lines as decoys.`;
+      const text = `Course: ${input.courseName}\n\nA student got stuck on one step of this question:\n${input.prompt}\n\nThe step: ${input.step.outline}\nSkills it uses: ${input.skills.join(", ") || "(not tagged)"}\n\nWrite a new, smaller problem that practices just this step's skill, at the same level, so the student can master it and return. It must be different from the original question (different objects or numbers), solvable in 2 to 4 steps, and must not give away the original question's answer. Give its solution as steps, one action each, with full work and an outline line that names the specific move ("Write $n$ as $2k + 1$ using the definition of odd", not "Use the definition"), and two plausible but wrong outline lines as decoys.`;
       return ask(
         PracticeProblemSchema,
         "You write practice problems for a study app. Use Markdown, with inline math between single $ signs and display math on lines of its own between $$ lines.",
