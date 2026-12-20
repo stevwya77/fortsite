@@ -16,6 +16,7 @@ const procs = [
 ];
 
 console.log("Starting local dev (no AWS required)");
+if (process.env.FORTSITE_DEV_AUTH === "1") console.log("  Sign-in:  dev sign-in, no Clerk (offline)");
 console.log("  API:      http://localhost:3000");
 console.log("  Frontend: http://localhost:5173");
 console.log("Press Ctrl+C to stop\n");

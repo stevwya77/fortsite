@@ -7,6 +7,8 @@ A study app that breaks exam questions into the skills behind them. The first co
 ```bash
 bun install
 bun run dev          # local API (:3000) + frontend (:5173). Needs Clerk keys in .env files
+bun run dev:offline  # same, with the local dev sign-in instead of Clerk: no keys, no internet
+bun run seed         # made-up CS103-style course, questions and history for the dev student (stop the API first; --reset starts over)
 bun run test         # API tests (bun test, embedded Postgres, no network)
 bun run build:api    # bundle the Lambda handler
 (cd packages/frontend && bun run build && bun run lint)
@@ -27,10 +29,20 @@ Deploying (`bun run deploy`, `bun run db:migrate`) needs `export AWS_PROFILE=for
 - `packages/api/src/plan.ts`: study modes. The course plan (syllabus weeks, exams, rubric weights), its routes, and `studyPlan`, which turns the mode into what `planNext` may practice and how it ranks. `src/course-docs.ts`: the AI reading of a syllabus or rubric, offered through the extractor (`readSyllabus`, `readRubric`).
 - `packages/api/src/engagement.ts`: milestone 6, plain functions: the exam readiness estimate, specific feedback notes on a finished question (`highlights`), and the review reminder. `progress.ts` loads their inputs (`courseReadiness`, `readinessChange`, `attemptRecords`). Nothing here rewards activity: no points, streaks or rankings (see `docs/decisions.md`).
 - `packages/api/src/queries.ts`: database helpers shared by the route files: the `owned*` lookups (course, document, question, skill; null means 404), `skillsInCourse`, `courseSkills`, `resolveSkills` (saves the AI's skill names), `insertSteps`, `groupBy`. Use these rather than writing the query again. Save steps with `insertSteps` so a question's lines go in two queries, not one per row.
-- `packages/api/src/auth.ts`: Clerk token check. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
+- `packages/api/src/auth.ts`: Clerk token check. `src/dev-auth.ts`: the offline dev sign-in (token `dev:<name>` is student `dev_<name>`), used only by `src/dev.ts` with `FORTSITE_DEV_AUTH=1`; the frontend side is `src/lib/auth.tsx`, which every component uses instead of `@clerk/react`. `src/seed.ts`: the made-up seed data. `src/storage.ts`: S3 and local file storage. `src/db/`: Drizzle schema, Neon connection, PGlite for local and tests.
 - `packages/frontend/src/lib/api.ts`: `useApi()` adds the Clerk token to every request. `src/lib/use-action.ts`: `useAction()` gives a button its busy flag and error message. `src/lib/utils.ts`: shared formatting (`pct`, `plural`, `monthDay`, `shortDate`, `whenDue`, `localToday`, `bySkillOrder`). `src/lib/math-text.ts`: fixes the AI's LaTeX delimiters before display.
 - A `TutorError` thrown in a route becomes a 502 with its message (`app.onError`), so routes don't catch it themselves.
 - `infra/`: SST resources and secrets. `sst.config.ts`: app config.
+
+## Offline coding sessions
+
+Some sessions run on an offline machine: no internet, no AI and no real accounts. In those sessions:
+
+- Use `bun run dev:offline` and `bun run seed`. Don't set `CLERK_SECRET_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` or any other key.
+- Don't call or change the AI code: `ai.ts`, `extract.ts`, `tutor.ts`, `course-docs.ts`. Build on the plain-code parts (`automata.ts`, `mastery.ts`, `plan.ts`, `engagement.ts`, `pdf-split.ts`). Tests use `fakeExtractor()` and `fakeTutor()`.
+- Don't deploy, migrate a deployed database or run `sst` commands.
+- Use made-up data only: no real exam questions, names or emails. New seed data goes in `src/seed.ts`.
+- Dev sign-in must stay out of deployed code: never import `dev-auth.ts` from `index.ts`, and keep the frontend's dev branch behind `import.meta.env.DEV`. A test checks the API side.
 
 ## Rules
 

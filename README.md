@@ -21,6 +21,8 @@ bun run dev
 
 Then open http://localhost:5173. The local API runs on port 3000 with an embedded database, so no AWS is needed. Data is kept in `packages/api/.local/`.
 
+No accounts or internet? `bun run seed` then `bun run dev:offline` signs you in as a made-up student with a made-up course. See [setup](docs/setup.md#offline-no-clerk-no-ai-no-internet).
+
 Without an AI key everything works except the AI parts: splitting exams into questions, reading a syllabus or rubric, checking work while solving (work is still saved, marked "not checked"), hints, and writing new smaller problems. The app uses Google's free Gemini tier for now and switches to Claude when `ANTHROPIC_API_KEY` is set.
 
 ```bash

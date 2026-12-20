@@ -1,8 +1,8 @@
-import { useClerk } from '@clerk/react'
 import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { inputClass } from '@/components/form'
 import { useApi } from '@/lib/api'
+import { useSignOut } from '@/lib/auth'
 
 const CONFIRM_WORD = 'DELETE'
 
@@ -13,7 +13,7 @@ const CONFIRM_WORD = 'DELETE'
  */
 export function DeleteAccount() {
   const api = useApi()
-  const { signOut } = useClerk()
+  const signOut = useSignOut()
   const [open, setOpen] = useState(false)
   const [typed, setTyped] = useState('')
   const [busy, setBusy] = useState(false)
