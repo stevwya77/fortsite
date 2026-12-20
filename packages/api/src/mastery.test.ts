@@ -134,6 +134,9 @@ describe("choosing what's next", () => {
             reviews: 0,
             lapses: 0,
             confidentMiss: false,
+            masteredAt: null,
+            timesMastered: 0,
+            lastReviewAt: null,
           },
         ];
       }),

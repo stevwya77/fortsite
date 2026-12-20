@@ -62,6 +62,12 @@ export type SkillProgress = {
   lapses: number;
   /** The last finished attempt with this skill had a wrong step the student felt sure about. */
   confidentMiss: boolean;
+  /** When the skill last crossed into mastery: a crack repaired. Null if it never has. */
+  masteredAt: Date | null;
+  /** How many times it has crossed into mastery. More than 1 means it slipped and was repaired again. */
+  timesMastered: number;
+  /** When it was last reviewed (FSRS), for working out how well it's remembered on a given day. */
+  lastReviewAt: Date | null;
 };
 
 /** One knowledge tracing update. "Partly" counts as half right. */
@@ -123,9 +129,16 @@ export function computeProgress(
     let card: Card | null = null;
     let cardAttempt: string | null = null;
     let confidentMiss = false;
+    let masteredAt: Date | null = null;
+    let timesMastered = 0;
     for (const event of events) {
       if (event.evidence) {
+        const was = known;
         known = bktUpdate(known, event.evidence.outcome);
+        if (was < MASTERED && known >= MASTERED) {
+          masteredAt = event.at;
+          timesMastered++;
+        }
         if (event.evidence.outcome === "correct") correct++;
         if (!card && known >= MASTERED) {
           card = scheduler.next(createEmptyCard(event.at), event.at, Rating.Good).card;
@@ -160,6 +173,9 @@ export function computeProgress(
       reviews: card?.reps ?? 0,
       lapses: card?.lapses ?? 0,
       confidentMiss,
+      masteredAt,
+      timesMastered,
+      lastReviewAt: card?.last_review ?? null,
     });
   }
   return result;
@@ -180,6 +196,23 @@ export function reviewDate(p: SkillProgress, exam: Date | null = null): Date | n
   const gap = Math.max(DAY_MS, 0.2 * (exam.getTime() - last));
   return new Date(Math.min(p.due.getTime(), last + gap));
 }
+
+/**
+ * The chance a mastered skill is still remembered on a given day, from the
+ * FSRS forgetting curve: 1 right after a review, about 0.9 when the review
+ * falls due, lower after that. Null for a skill that isn't mastered.
+ */
+export function recall(p: SkillProgress, at: Date): number | null {
+  if ((p.phase !== "secure" && p.phase !== "maintain") || !p.stability || !p.lastReviewAt) return null;
+  const days = Math.max(0, (at.getTime() - p.lastReviewAt.getTime()) / DAY_MS);
+  return scheduler.model.forgettingCurve({ stability: p.stability, difficulty: 0 }, days);
+}
+
+/**
+ * The chance the student gets a skill right on a given day: knowledge tracing's
+ * estimate, discounted by forgetting once the skill is mastered.
+ */
+export const chanceRight = (p: SkillProgress, at: Date) => p.known * (recall(p, at) ?? 1);
 
 /** A mastered skill whose review date (pulled forward for an exam, if one is given) has come. */
 export const isDue = (p: SkillProgress, now = new Date(), exam: Date | null = null) =>

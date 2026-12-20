@@ -12,6 +12,7 @@ import {
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
 import { ArrowDown, ArrowUp, Camera, Check, CircleDashed, GripVertical, Lightbulb, Pin, Plus, X } from 'lucide-react'
+import { ReflectionNotes, RepairedCracks } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
 import { textareaClass } from '@/components/form'
 import { InlineText, RichText } from '@/components/rich-text'
@@ -942,6 +943,14 @@ function Summary({
           Hints used: {hints}. You felt {CONFIDENCE[(attempt.confidence ?? 1) - 1]!.toLowerCase()}.
         </li>
       </ul>
+      {view.skillResults && (
+        <RepairedCracks
+          results={view.skillResults}
+          focusSkill={attempt.focusSkill}
+          fromSmaller={attempt.parentAttemptId !== null}
+        />
+      )}
+      {view.reflection && <ReflectionNotes reflection={view.reflection} />}
       {view.skillResults && view.skillResults.length > 0 && <SkillResults results={view.skillResults} />}
       <div className="flex flex-wrap gap-2">
         {attempt.parentAttemptId ? (
@@ -970,7 +979,9 @@ function SkillResults({ results }: { results: SkillResult[] }) {
         {results.map((r) => (
           <li key={r.skillId}>
             {r.name}: {r.before === null ? `first practice, now ${pct(r.after)}` : `${pct(r.before)} → ${pct(r.after)}`}
-            {r.mastered ? (
+            {r.repaired ? (
+              <strong className="text-emerald-700 dark:text-emerald-300"> · crack repaired</strong>
+            ) : r.mastered ? (
               <strong className="text-emerald-700 dark:text-emerald-300"> · mastered</strong>
             ) : r.phase === 'learn' ? (
               ' · still learning'

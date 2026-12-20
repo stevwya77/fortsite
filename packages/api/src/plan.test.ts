@@ -324,6 +324,9 @@ describe("plan helpers", () => {
     reviews: 1,
     lapses: 0,
     confidentMiss: false,
+    masteredAt: null,
+    timesMastered: 1,
+    lastReviewAt: null,
   });
 
   test("an exam pulls a later review forward to about a fifth of the time left", () => {

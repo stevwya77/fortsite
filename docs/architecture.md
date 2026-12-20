@@ -35,6 +35,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
 | Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/mastery.ts`, `progress.ts` |
 | Study modes | Plain code over the course plan; the AI only reads syllabi and rubrics | Inside the API | `packages/api/src/plan.ts`, `course-docs.ts` |
+| Engagement (readiness, feedback, reminders) | Plain code over mastery and attempt history, no AI | Inside the API; calendar file made in the browser | `packages/api/src/engagement.ts`, `progress.ts` |
 | Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
@@ -181,7 +182,7 @@ For now every course belongs to one student, so the question bank is private lik
 
 Files are stored in S3 under `users/<user id>/documents/<document id>`, and photos of work under `users/<user id>/attempts/<attempt id>/<response id>`. The original file name is never part of the path. Deleting a user deletes their courses, skills, documents, questions and attempts (database cascade) and their whole S3 folder. Deleting an attempt, a question or a document also deletes the photos of work that belong to it.
 
-Mastery and review dates aren't stored; they're computed from `skill_evidence` and finished attempts. Exam weights from past exams aren't stored either; they're computed from the reviewed questions' points and skills. Each table arrives with the milestone that uses it.
+Mastery, review dates, the readiness estimate and the feedback notes aren't stored; they're computed from `skill_evidence` and finished attempts. Exam weights from past exams aren't stored either; they're computed from the reviewed questions' points and skills. Each table arrives with the milestone that uses it.
 
 ### Changing the schema
 
@@ -196,7 +197,7 @@ Mastery and review dates aren't stored; they're computed from `skill_evidence` a
 3. **Solving flow** (done): five stages per question (unpack, outline, set up, solve, check), with step-level feedback, hints, exact automata checks and smaller problems.
 4. **Mastery and reviews** (done): per-skill mastery, spaced reviews per skill, "next up" picks, the skill map.
 5. **Modes** (done): cram mode (ranked by exam weight) and study-along mode (from a syllabus), with reviews timed to the next exam.
-6. **Engagement:** exam readiness estimate, "crack repaired" moments, reminders without penalties.
+6. **Engagement** (done): exam readiness estimate, "crack repaired" moments, specific feedback on each finished question, review reminders without penalties.
 
 ### Backlog
 

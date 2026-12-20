@@ -3,8 +3,9 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
 import { schema, type Db } from "./db";
+import { highlights } from "./engagement";
 import { readJson, UUID, type CurrentUser, type Env } from "./http";
-import { loadProgress, pickForSkill, practiceCandidates } from "./progress";
+import { attemptRecords, loadProgress, pickForSkill, practiceCandidates, readinessChange } from "./progress";
 import { groupBy, insertSteps, ownedQuestion, ownedSkill, practicable, realStepCount } from "./queries";
 import type { FileStorage } from "./storage";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
@@ -217,10 +218,44 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
           phase: a.phase,
           // Mastered now, and wasn't before this attempt.
           mastered: a.phase !== "learn" && b.phase !== "secure" && b.phase !== "maintain",
+          // A crack repaired: the skill was being learned (or had slipped) before this attempt.
+          repaired: a.phase !== "learn" && b.phase === "learn",
+          // It had been mastered before, slipped, and is back.
+          again: a.timesMastered > 1,
+          steps: a.evidence,
           due: a.due,
         };
       })
       .sort((x, y) => x.name.localeCompare(y.name));
+  }
+
+  /**
+   * For a finished attempt: specific notes on how it went against the
+   * student's own history, and how it moved the readiness estimate.
+   */
+  async function reflection(attempt: Attempt, courseId: string | null) {
+    const [records, change] = await Promise.all([
+      attemptRecords(db, attempt.ownerId),
+      courseId ? readinessChange(db, attempt.ownerId, courseId, attempt.id) : Promise.resolve(null),
+    ]);
+    const current = records.find((r) => r.id === attempt.id);
+    if (!current) return { highlights: [], readiness: change };
+    const skillIds = [...new Set(records.flatMap((r) => [...r.steps.flatMap((s) => s.skillIds), ...r.smallerSkillIds]))];
+    const [names, progress] = await Promise.all([
+      skillIds.length
+        ? db.select({ id: skills.id, name: skills.name }).from(skills).where(inArray(skills.id, skillIds))
+        : Promise.resolve([]),
+      loadProgress(db, attempt.ownerId, [...new Set(current.steps.flatMap((s) => s.skillIds))]),
+    ]);
+    return {
+      highlights: highlights(
+        current,
+        records,
+        new Map(names.map((n) => [n.id, n.name])),
+        (id) => progress.get(id)?.phase ?? "new",
+      ),
+      readiness: change,
+    };
   }
 
   /** Matches the `practicable` SQL in queries.ts. */
@@ -313,6 +348,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       tutorAvailable: tutor !== null,
       // Once finished: how mastery of each skill moved, and when it's next reviewed.
       skillResults: attempt.finishedAt ? await skillResults(attempt) : null,
+      // Once finished: specific notes on how it went, and the readiness estimate before and after.
+      reflection: attempt.finishedAt ? await reflection(attempt, detail.courseId) : null,
     };
   }
 

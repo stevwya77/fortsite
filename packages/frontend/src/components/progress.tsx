@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { flushSync } from 'react-dom'
-import { AlertTriangle, ArrowLeft, Clock } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, Clock, Sparkles } from 'lucide-react'
+import { ReadinessCard, ReviewReminder } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
 import { bySkillOrder, localToday, shortDate, weightSourceText, whenDue } from '@/lib/utils'
 import {
@@ -12,6 +13,8 @@ import {
   type NextUp,
   type Phase,
   type PlanSummary,
+  type Readiness,
+  type Reminder,
   type Skill,
   type SkillProgress,
   type StudyMode,
@@ -70,6 +73,8 @@ export function Study({
   const [next, setNext] = useState<NextUp | null>(null)
   const [plan, setPlan] = useState<PlanSummary | null>(null)
   const [progress, setProgress] = useState<SkillProgress[] | null>(null)
+  const [readiness, setReadiness] = useState<Readiness | null>(null)
+  const [reminder, setReminder] = useState<Reminder | null>(null)
   const [mastered, setMastered] = useState(0.95)
   const [selected, setSelected] = useState<string | null>(null)
   const [openUnit, setOpenUnit] = useState<string | null>(null)
@@ -78,10 +83,17 @@ export function Study({
 
   const load = useCallback(async () => {
     try {
-      const p = await api<{ skills: SkillProgress[]; mastered: number; next: NextUp; plan: PlanSummary }>(
-        `/courses/${course.id}/progress?today=${localToday()}`,
-      )
+      const p = await api<{
+        skills: SkillProgress[]
+        mastered: number
+        next: NextUp
+        plan: PlanSummary
+        readiness: Readiness | null
+        reminder: Reminder
+      }>(`/courses/${course.id}/progress?today=${localToday()}`)
       setNext(p.next)
+      setReadiness(p.readiness)
+      setReminder(p.reminder)
       setPlan(p.plan)
       setProgress(p.skills)
       setMastered(p.mastered)
@@ -134,12 +146,20 @@ export function Study({
     const unit = unitOf(skills.find((s) => s.id === id))
     zoom(() => (setOpenUnit(unit), setSelected(id)))
   }
+  /** Opens a skill and scrolls the map into view. */
+  const showSkill = (id: string) => {
+    jumpTo(id)
+    document.getElementById('skill-map')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  const repaired = skills.filter((s) => byId.get(s.id)?.repairedThisWeek)
   const chosen = selected ? skills.find((s) => s.id === selected) : null
   const chosenProgress = selected ? byId.get(selected) : undefined
 
   return (
     <section className="flex flex-col gap-8">
       <ModeCard mode={plan?.mode ?? course.mode} plan={plan} busy={busy !== null} onMode={setMode} onPlan={onPlan} />
+
+      {readiness && <ReadinessCard readiness={readiness} plan={plan} onSkill={showSkill} />}
 
       <div className="flex flex-col gap-3">
         <div>
@@ -151,6 +171,7 @@ export function Study({
             </p>
           )}
         </div>
+        {reminder && <ReviewReminder reminder={reminder} courseName={course.name} courseId={course.id} />}
         {error && <p className="text-sm text-destructive">{error}</p>}
         {!next ? (
           <p className="text-sm text-muted-foreground">Loading…</p>
@@ -195,13 +216,26 @@ export function Study({
         )}
       </div>
 
-      <div className="flex flex-col gap-3">
+      <div id="skill-map" className="flex scroll-mt-4 flex-col gap-3">
         <div>
           <h2 className="font-heading text-lg font-semibold">Your skill map</h2>
           <p className="text-sm text-muted-foreground">
             Each block is a unit of the course, filled with the skills it's made of. Cracked skills are ones you're
             still learning; a clock means a review is due. Tap a unit to zoom in, and a skill for details.
           </p>
+          {repaired.length > 0 && (
+            <p className="mt-1 flex flex-wrap items-center gap-1 text-sm text-emerald-700 dark:text-emerald-300">
+              <Sparkles className="size-3.5" aria-hidden /> Cracks repaired this week:{' '}
+              {repaired.map((s, i) => (
+                <span key={s.id}>
+                  {i > 0 && ', '}
+                  <button className="underline underline-offset-2" onClick={() => jumpTo(s.id)}>
+                    {s.name}
+                  </button>
+                </span>
+              ))}
+            </p>
+          )}
         </div>
         <Legend />
         {progress && (
@@ -232,6 +266,9 @@ export function Study({
             </div>
             <p>
               <strong>{PHASE_LABEL[chosenProgress.phase]}.</strong> {PHASE_HELP[chosenProgress.phase]}
+              {chosenProgress.phase !== 'learn' && chosenProgress.masteredAt && (
+                <> Mastered {new Date(chosenProgress.masteredAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}.</>
+              )}
             </p>
             {(chosenProgress.week !== null || chosenProgress.examShare !== null || !chosenProgress.inPlan) && (
               <p className="text-muted-foreground">
@@ -306,6 +343,9 @@ function Legend() {
       </li>
       <li className="flex items-center gap-1">
         <AlertTriangle className="size-3" /> Sure but wrong last time
+      </li>
+      <li className="flex items-center gap-1">
+        <Sparkles className="size-3" /> Repaired this week
       </li>
       <li className="flex items-center gap-1">
         <span className="inline-block size-3 rounded-sm border-2 border-dashed bg-muted opacity-50" /> Not in this mode yet
@@ -415,6 +455,7 @@ function SkillMap({
                   {p && !p.inPlan && p.week !== null ? `Week ${p.week}` : p && p.evidence > 0 ? pct(p.known) : 'Not practiced'}
                   {p?.overdue && <Clock className="size-3" aria-label="Review due" />}
                   {p?.confidentMiss && <AlertTriangle className="size-3" aria-label="Sure but wrong last time" />}
+                  {p?.repairedThisWeek && <Sparkles className="size-3" aria-label="Repaired this week" />}
                 </span>
               </button>
             )
