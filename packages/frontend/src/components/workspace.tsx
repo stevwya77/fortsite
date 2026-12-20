@@ -23,7 +23,7 @@ type View =
 const COURSE_KEY = 'fortsite.courseId'
 
 /** The signed-in app: pick a course, then work with its files, question bank and skills. */
-export function Workspace() {
+export function Workspace({ onFocusChange }: { onFocusChange?: (focused: boolean) => void }) {
   const api = useApi()
   const [courses, setCourses] = useState<Course[] | null>(null)
   const [starters, setStarters] = useState<Starter[]>([])
@@ -51,6 +51,11 @@ export function Workspace() {
   useEffect(() => {
     if (course) localStorage.setItem(COURSE_KEY, course.id)
   }, [course])
+
+  const focused = view.name === 'practice'
+  useEffect(() => {
+    onFocusChange?.(focused)
+  }, [focused, onFocusChange])
 
   const loadSkills = useCallback(async () => {
     if (!course) return setSkills([])
@@ -88,7 +93,7 @@ export function Workspace() {
 
   return (
     <main className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-end gap-3">
+      <div className={`flex flex-wrap items-end gap-3 ${focused ? 'hidden' : ''}`}>
         <label className="flex flex-col gap-1 text-sm">
           Course
           <select
@@ -109,7 +114,7 @@ export function Workspace() {
         <NewCourseToggle starters={starters} onCreated={(c) => (setCourseId(c.id), loadCourses())} />
       </div>
 
-      <nav className="flex gap-1 border-b">
+      <nav className={`flex gap-1 border-b ${focused ? 'hidden' : ''}`}>
         {tabs.map((t) => (
           <button
             key={t.name}
