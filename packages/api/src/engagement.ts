@@ -1,4 +1,4 @@
-import { chanceRight, isDue, reviewDate, type Outcome, type Phase, type SkillProgress } from "./mastery";
+import { chanceRight, DAY_MS, isDue, isMastered, reviewDate, type Outcome, type Phase, type SkillProgress } from "./mastery";
 
 // Engagement (milestone 6), as plain functions with no database or AI: the
 // exam readiness estimate, specific feedback on a finished question, and the
@@ -6,8 +6,6 @@ import { chanceRight, isDue, reviewDate, type Outcome, type Phase, type SkillPro
 // history, so the only way to move one is to learn. There are no points for
 // activity, no streaks to lose and nothing ranked against other students (see
 // docs/decisions.md).
-
-const DAY_MS = 24 * 60 * 60 * 1000;
 
 // ---------------------------------------------------------------------------
 // Exam readiness.
@@ -128,7 +126,8 @@ const clean = (a: AttemptRecord) => allRight(a) && a.hints === 0 && !a.outlineRe
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const hintsText = (n: number) => (n === 0 ? "no hints" : plural(n, "hint"));
 
-function nameList(names: string[]) {
+/** "A", "A and B", "A, B and C". */
+export function nameList(names: string[]) {
   if (names.length <= 1) return names[0] ?? "";
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
@@ -260,7 +259,7 @@ export type Reminder = {
  * from the day it's done, and FSRS gives a late success more credit, not less.
  */
 export function reviewReminder(progress: SkillProgress[], now: Date, exam: Date | null): Reminder {
-  const mastered = progress.filter((p) => p.phase === "secure" || p.phase === "maintain");
+  const mastered = progress.filter((p) => isMastered(p.phase));
   const due = mastered.filter((p) => isDue(p, now, exam));
   const oldest = Math.min(...due.map((p) => reviewDate(p, exam)!.getTime()));
   const upcoming = mastered

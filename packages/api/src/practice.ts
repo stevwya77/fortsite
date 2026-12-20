@@ -3,7 +3,8 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
 import { schema, type Db } from "./db";
-import { highlights } from "./engagement";
+import { highlights, nameList } from "./engagement";
+import { isMastered } from "./mastery";
 import { readJson, UUID, type CurrentUser, type Env } from "./http";
 import { attemptRecords, loadProgress, pickForSkill, practiceCandidates, readinessChange } from "./progress";
 import { groupBy, insertSteps, ownedQuestion, ownedSkill, practicable, realStepCount } from "./queries";
@@ -217,7 +218,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
           after: a.known,
           phase: a.phase,
           // Mastered now, and wasn't before this attempt.
-          mastered: a.phase !== "learn" && b.phase !== "secure" && b.phase !== "maintain",
+          mastered: a.phase !== "learn" && !isMastered(b.phase),
           // A crack repaired: the skill was being learned (or had slipped) before this attempt.
           repaired: a.phase !== "learn" && b.phase === "learn",
           // It had been mastered before, slipped, and is back.
@@ -892,15 +893,11 @@ export function gradeUnits(picked: string[], answer: string[]) {
   const right = picked.filter((u) => answer.includes(u));
   const extra = picked.filter((u) => !answer.includes(u));
   const missed = answer.filter((u) => !picked.includes(u));
-  const list = (units: string[]) =>
-    units.length < 2 ? units.join("") : `${units.slice(0, -1).join(", ")} and ${units[units.length - 1]}`;
-  const uses = `This question uses ${list(answer)}.`;
-  if (!extra.length && !missed.length) {
-    return { verdict: "correct" as const, feedback: answer.length > 1 ? `Right: it uses ${list(answer)}.` : `Right: it uses ${answer[0]}.` };
-  }
+  const uses = `This question uses ${nameList(answer)}.`;
+  if (!extra.length && !missed.length) return { verdict: "correct" as const, feedback: `Right: it uses ${nameList(answer)}.` };
   const notes = [
-    missed.length ? `You missed ${list(missed)}.` : "",
-    extra.length ? `${list(extra)} ${extra.length > 1 ? "aren't" : "isn't"} part of it.` : "",
+    missed.length ? `You missed ${nameList(missed)}.` : "",
+    extra.length ? `${nameList(extra)} ${extra.length > 1 ? "aren't" : "isn't"} part of it.` : "",
   ].filter(Boolean);
   return { verdict: right.length ? ("partly" as const) : ("incorrect" as const), feedback: `${uses} ${notes.join(" ")}` };
 }

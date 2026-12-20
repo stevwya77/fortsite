@@ -82,7 +82,7 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `DELETE /questions/:id` | Deletes one question |
 | `POST /questions/:id/attempts` | Starts practicing a question, or picks up the unfinished attempt (`fresh: true` always starts a new one) |
 | `GET /questions/:id/attempts` | Past attempts at one question |
-| `GET /attempts/:id` | One attempt: the question, the shuffled outline lines, the student's notes, work and feedback |
+| `GET /attempts/:id` | One attempt: the question, the shuffled outline lines, the student's notes, work and feedback; once finished, how each skill moved, any cracks repaired, and the feedback notes |
 | `DELETE /attempts/:id` | Deletes an attempt, its smaller problems and their photos |
 | `POST /attempts/:id/unit` | Before stage 1: checks which units the question uses (`units`), one try |
 | `POST /attempts/:id/unpack` | Stage 1: saves the goal and givens (`goal`, `givens`) and checks them |
@@ -92,8 +92,8 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/work` | Stages 3 to 5: typed work and/or a photo (`stage`, `step`, `text`, `photo`, as form data), checked |
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
-| `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4); the finished attempt shows how each skill moved |
-| `GET /courses/:id/progress` | Everything the Study tab shows: the study mode and plan, mastery, phase and next review date for every skill in a course (the skill map), and what to practice next, each with its reason (`?today=YYYY-MM-DD`, the browser's date) |
+| `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4) and returns the finished attempt (as `GET /attempts/:id`) |
+| `GET /courses/:id/progress` | Everything the Study tab shows: the study mode and plan, mastery, phase and next review date for every skill in a course (the skill map), what to practice next, each with its reason, the exam readiness estimate and when reviews come due (`?today=YYYY-MM-DD`, the browser's date) |
 | `POST /skills/:id/practice` | Drills one skill: the bank's smallest question using it that wasn't practiced today, else a short problem the AI writes |
 
 Uploads are capped at 4 MB because Lambda limits request size. Larger files will need direct-to-S3 uploads later.
@@ -144,7 +144,7 @@ Every skill's mastery and review date are computed from the student's history, n
 
 **Next up** (the `next` part of `GET /courses/:id/progress`) picks, in order: an unfinished question; up to 3 reviews, each the question covering the most due skills (one question reviews several), skipping questions practiced in the last day; up to 3 weak skills, lowest layer first, each traced down to a weaker prerequisite that's also being learned, or to a quick check of a prerequisite never practiced; then up to 3 questions not tried yet, foundations first. A weak skill is drilled with the bank's question that uses it with the fewest steps, or a short problem the AI writes when every such question was practiced today.
 
-**The skill map** (`GET /courses/:id/progress`, the Study tab) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due and a warning when the student felt sure but got a step wrong. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
+**The skill map** (`GET /courses/:id/progress`, the Study tab) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due, a warning when the student felt sure but got a step wrong, and a sparkle when it was repaired this week. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
 
 ## Study modes
 
@@ -159,6 +159,18 @@ Each course is studied in one of two modes, switched on the Study tab. Both buil
 **A skill's week** is the first syllabus week that lists it. A skill no week lists takes the first week of any skill in its unit; one that still has no week is never held back, since the app can't tell when it's taught.
 
 **Reading a syllabus or rubric.** Under Files, "Read syllabus" sends the file, the course name, the term on the upload and the course's skill names to the AI (`course-docs.ts`), which lists each week (number, first class day, title, topics, the skills it teaches) and each exam (name, date, last week covered). It may add skills the course lacks, marked "AI". Reading replaces the course's weeks, and updates exams with the same name. "Read rubric" lists each part's points and the skills it tests; a part's points are split between its skills. Both are drafts the student corrects on the Plan tab. Dates are calendar dates, and "today" is the browser's local date, accepted when it's within a day of the server's.
+
+## Engagement
+
+Everything here is plain code over the student's own mastery and history (`engagement.ts`), computed when asked, with no points for activity, no streaks and nothing ranked against other students.
+
+**Exam readiness** (the Study tab, both modes) is the expected share of the next exam's points: each skill's share of the exam times the chance the student gets it right today. That chance is the knowledge tracing estimate, and for a mastered skill it's multiplied by the FSRS forgetting curve, so the number slips a little between reviews and comes back when they're done. Shares come from the same sources as cram mode (rubric, then past exams, then practice exams), over the weeks the next exam covers. Without an exam date it covers the whole course; without weights every skill a bank question uses counts the same. The card shows the change from a week ago, each unit's readiness, and the three skills with the most points still to win.
+
+**Crack repaired.** When a finished question takes a skill from learning to mastered, its summary shows a card with the climb, the checked steps it took and the first review date. The skill map marks skills repaired in the last 7 days.
+
+**Feedback notes.** A finished question gets up to four specific sentences comparing it only with the student's own earlier work: better than last time on the same question, a first or longest clean solve, runs of different questions with a skill's steps all right, outlines right on the first try, coming back from a smaller problem, confidence against results, and the step where it broke. Earlier attempts that went worse are never brought up. The summary also shows how the question moved the readiness estimate.
+
+**Review reminders.** The Study tab says how many reviews are ready and when the next ones come, with no penalty wording. "Add to my calendar" makes a one-day `.ics` event in the browser, which the student saves themselves; nothing is sent anywhere.
 
 ## Data model
 
@@ -203,6 +215,4 @@ Mastery, review dates, the readiness estimate and the feedback notes aren't stor
 
 ### Backlog
 
-Ideas to pick up later, not tied to a milestone yet:
-
-- After a student picks a course, offer (never require) to upload the course syllabus, so the skill graph can match how that course is taught.
+Ideas to pick up later, not tied to a milestone yet. Empty for now: the last item (offer, never require, a syllabus upload after picking a course) came with study modes, where the Study tab offers "Add syllabus or exams" and everything stays open without one.

@@ -2,8 +2,15 @@ import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { schema, type Db } from "./db";
 import type { CurrentUser, Env } from "./http";
-import { examShares, readiness, readinessScore, reviewReminder, type AttemptRecord } from "./engagement";
-import { computeProgress, isDue, MASTERED, reviewDate, type SkillProgress } from "./mastery";
+import {
+  examShares,
+  readiness,
+  readinessScore,
+  reviewReminder,
+  type AttemptRecord,
+  type ReadinessSkill,
+} from "./engagement";
+import { computeProgress, DAY_MS, isDue, MASTERED, reviewDate, type SkillProgress } from "./mastery";
 import { studentToday, studyPlan, type StudyPlan } from "./plan";
 import { courseSkills, groupBy, ownedCourse, practicable, realStepCount } from "./queries";
 
@@ -15,7 +22,7 @@ import { courseSkills, groupBy, ownedCourse, practicable, realStepCount } from "
 const { attempts, documents, questions, skillEvidence, stageResponses, stepSkills, steps } = schema;
 
 /** A question practiced within this long isn't offered again for drilling or review. */
-export const RECENT_MS = 24 * 60 * 60 * 1000;
+export const RECENT_MS = DAY_MS;
 
 /**
  * Mastery for some of a student's skills, optionally ignoring one attempt's
@@ -61,10 +68,12 @@ export async function loadProgress(
   );
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Skills a question in the bank uses, so they can be practiced. */
-const practicableSkills = (candidates: Candidate[]) => new Set(candidates.flatMap((c) => c.skillIds));
+/**
+ * Each skill's share of the next exam (or the course) for the readiness
+ * estimate. Only skills a question in the bank uses count, since only they can be practiced.
+ */
+const readinessShares = (skillList: ReadinessSkill[], candidates: Candidate[], plan: StudyPlan) =>
+  examShares(skillList, plan.examScope, plan.examWeights, new Set(candidates.flatMap((c) => c.skillIds)));
 
 /**
  * The exam readiness estimate for the Study tab (src/engagement.ts), with the
@@ -73,13 +82,13 @@ const practicableSkills = (candidates: Candidate[]) => new Set(candidates.flatMa
 export async function courseReadiness(
   db: Db,
   userId: string,
-  skillList: { id: string; name: string; unit: string }[],
+  skillList: ReadinessSkill[],
   candidates: Candidate[],
   plan: StudyPlan,
   progress: Map<string, SkillProgress>,
   now: Date,
 ) {
-  const found = examShares(skillList, plan.examScope, plan.examWeights, practicableSkills(candidates));
+  const found = readinessShares(skillList, candidates, plan);
   if (!found) return null;
   const weekAgo = await loadProgress(db, userId, [...found.shares.keys()], { asOf: new Date(now.getTime() - 7 * DAY_MS) });
   return readiness(skillList, found, progress, now, weekAgo);
@@ -94,7 +103,7 @@ export async function readinessChange(db: Db, userId: string, courseId: string, 
   if (!course) return null;
   const [skillList, candidates] = await Promise.all([courseSkills(db, course.id), practiceCandidates(db, userId, course.id)]);
   const plan = await studyPlan(db, userId, course, skillList, studentToday(undefined, now));
-  const found = examShares(skillList, plan.examScope, plan.examWeights, practicableSkills(candidates));
+  const found = readinessShares(skillList, candidates, plan);
   if (!found) return null;
   const ids = [...found.shares.keys()];
   const [before, after] = await Promise.all([

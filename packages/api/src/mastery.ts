@@ -181,7 +181,10 @@ export function computeProgress(
   return result;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Secure or maintaining: past the mastery line, with a review schedule. */
+export const isMastered = (phase: Phase) => phase === "secure" || phase === "maintain";
 
 /**
  * When a mastered skill should next be reviewed. FSRS plans for the long run;
@@ -203,7 +206,7 @@ export function reviewDate(p: SkillProgress, exam: Date | null = null): Date | n
  * falls due, lower after that. Null for a skill that isn't mastered.
  */
 export function recall(p: SkillProgress, at: Date): number | null {
-  if ((p.phase !== "secure" && p.phase !== "maintain") || !p.stability || !p.lastReviewAt) return null;
+  if (!isMastered(p.phase) || !p.stability || !p.lastReviewAt) return null;
   const days = Math.max(0, (at.getTime() - p.lastReviewAt.getTime()) / DAY_MS);
   return scheduler.model.forgettingCurve({ stability: p.stability, difficulty: 0 }, days);
 }
@@ -216,4 +219,4 @@ export const chanceRight = (p: SkillProgress, at: Date) => p.known * (recall(p, 
 
 /** A mastered skill whose review date (pulled forward for an exam, if one is given) has come. */
 export const isDue = (p: SkillProgress, now = new Date(), exam: Date | null = null) =>
-  (p.phase === "secure" || p.phase === "maintain") && (reviewDate(p, exam)?.getTime() ?? Infinity) <= now.getTime();
+  isMastered(p.phase) && (reviewDate(p, exam)?.getTime() ?? Infinity) <= now.getTime();

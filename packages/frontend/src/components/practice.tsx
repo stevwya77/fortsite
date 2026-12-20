@@ -19,7 +19,7 @@ import { UnitTags } from '@/components/unit-tags'
 import { InlineText, RichText } from '@/components/rich-text'
 import { ANSWER_FORMATS } from '@/lib/answers'
 import { useAction } from '@/lib/use-action'
-import { whenDue } from '@/lib/utils'
+import { pct, whenDue } from '@/lib/utils'
 import { json, useApi, type AttemptView, type SkillResult, type Stage, type StageResponse, type Verdict } from '@/lib/api'
 
 const STAGES: { id: Exclude<Stage, 'done'>; label: string; blurb: string }[] = [
@@ -186,6 +186,11 @@ export function Practice({
       </div>
     </section>
   )
+}
+
+/** The latest answer sent for one stage or solve step, if any. */
+function latestSubmit(responses: StageResponse[], stage: Stage, step: number | null) {
+  return [...responses].reverse().find((r) => r.stage === stage && r.step === step && r.kind === 'submit')
 }
 
 /** The latest piece of work sent for one stage or solve step, if any. */
@@ -632,8 +637,7 @@ function SolveStage({
   }
 
   const steps = view.outline ?? []
-  const verdictOf = (i: number) =>
-    [...view.responses].reverse().find((r) => r.stage === 'solve' && r.step === i && r.kind === 'submit')?.verdict ?? null
+  const verdictOf = (i: number) => latestSubmit(view.responses, 'solve', i)?.verdict ?? null
   // Pick up at the first step that isn't right yet.
   const [current, setCurrent] = useState(() => Math.max(0, steps.findIndex((_, i) => verdictOf(i) !== 'correct')))
   const last = current >= steps.length - 1
@@ -972,9 +976,8 @@ function Summary({
   const api = useApi()
   const { attempt, responses, outline } = view
   const hints = responses.filter((r) => r.kind === 'hint').length
-  const stepVerdict = (i: number) =>
-    [...responses].reverse().find((r) => r.stage === 'solve' && r.step === i && r.kind === 'submit')?.verdict ?? null
-  const finalCheck = [...responses].reverse().find((r) => r.stage === 'check' && r.kind === 'submit')
+  const stepVerdict = (i: number) => latestSubmit(responses, 'solve', i)?.verdict ?? null
+  const finalCheck = latestSubmit(responses, 'check', null)
   const firstOutline = responses.find((r) => r.stage === 'outline')
 
   async function again() {
@@ -1035,7 +1038,6 @@ function Summary({
  * now mastered, and when each comes back for review.
  */
 function SkillResults({ results }: { results: SkillResult[] }) {
-  const pct = (n: number) => `${Math.round(n * 100)}%`
   return (
     <div className="flex flex-col gap-1 border-t pt-3 text-sm">
       <p className="font-medium">Skills</p>
