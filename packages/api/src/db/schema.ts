@@ -378,6 +378,32 @@ export const rubricWeights = pgTable(
   (t) => [primaryKey({ columns: [t.documentId, t.skillId] })],
 );
 
+// A notation symbol the student defined in their own words during unpack
+// (src/symbols.ts lists them). After writing, they see the reference meaning
+// and mark whether theirs matched; null until they mark it. Their marks decide
+// which symbols stop being asked. Self-marks aren't mastery evidence.
+export const symbolDefinitions = pgTable(
+  "symbol_definitions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    ownerId: uuid("owner_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    attemptId: uuid("attempt_id")
+      .notNull()
+      .references(() => attempts.id, { onDelete: "cascade" }),
+    // The symbol's key in src/symbols.ts, such as "subseteq".
+    symbol: text("symbol").notNull(),
+    text: text("text").notNull(),
+    matched: boolean("matched"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    unique("symbol_definitions_attempt_symbol_unique").on(t.attemptId, t.symbol),
+    index("symbol_definitions_owner_idx").on(t.ownerId, t.symbol),
+  ],
+);
+
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Course = typeof courses.$inferSelect;
@@ -387,5 +413,6 @@ export type Step = typeof steps.$inferSelect;
 export type Attempt = typeof attempts.$inferSelect;
 export type StageResponse = typeof stageResponses.$inferSelect;
 export type SkillEvidence = typeof skillEvidence.$inferSelect;
+export type SymbolDefinition = typeof symbolDefinitions.$inferSelect;
 export type SyllabusWeek = typeof syllabusWeeks.$inferSelect;
 export type CourseExam = typeof courseExams.$inferSelect;

@@ -9,6 +9,7 @@ import { readJson, UUID, type CurrentUser, type Env } from "./http";
 import { attemptRecords, loadProgress, pickForSkill, practiceCandidates, readinessChange } from "./progress";
 import { groupBy, insertSteps, ownedQuestion, ownedSkill, practicable, realStepCount } from "./queries";
 import type { FileStorage } from "./storage";
+import { findSymbols, knowsSymbol } from "./symbols";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
 // The solving flow (milestone 3). A student practices one question in five
@@ -17,7 +18,7 @@ import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 // feedback on it is saved as a stage response. Stuck on a step, the student
 // can branch into a smaller problem for that step's skill, two levels deep.
 
-const { attempts, stageResponses, questions, steps, stepSkills, skills, documents, courses, skillEvidence } = schema;
+const { attempts, stageResponses, questions, steps, stepSkills, skills, documents, courses, skillEvidence, symbolDefinitions } = schema;
 
 type Attempt = schema.Attempt;
 type Question = schema.Question;
@@ -259,6 +260,41 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     };
   }
 
+  /**
+   * The notation symbols in the question for the optional part of unpack.
+   * A symbol the student defined in this attempt comes with their words, the
+   * reference meaning and their mark. Any other symbol comes bare (the meaning
+   * stays hidden until they've written theirs), and is left out if they
+   * already know it from earlier attempts (see `knowsSymbol`).
+   */
+  async function symbolList(attempt: Attempt, prompt: string) {
+    const found = findSymbols(prompt);
+    if (!found.length) return [];
+    const rows = await db
+      .select()
+      .from(symbolDefinitions)
+      .where(
+        and(
+          eq(symbolDefinitions.ownerId, attempt.ownerId),
+          inArray(symbolDefinitions.symbol, found.map((s) => s.key)),
+        ),
+      )
+      .orderBy(desc(symbolDefinitions.createdAt));
+    const mine = new Map(rows.filter((r) => r.attemptId === attempt.id).map((r) => [r.symbol, r]));
+    const earlier = groupBy(
+      rows.filter((r) => r.attemptId !== attempt.id && r.matched !== null),
+      (r) => r.symbol,
+    );
+    const now = new Date();
+    type Item = { key: string; glyph: string; definition: string | null; meaning: string | null; matched: boolean | null };
+    return found.flatMap((s): Item[] => {
+      const def = mine.get(s.key);
+      if (def) return [{ key: s.key, glyph: s.glyph, definition: def.text, meaning: s.meaning, matched: def.matched }];
+      const marks = (earlier.get(s.key) ?? []).map((r) => ({ matched: r.matched!, at: r.createdAt }));
+      return knowsSymbol(marks, now) ? [] : [{ key: s.key, glyph: s.glyph, definition: null, meaning: null, matched: null }];
+    });
+  }
+
   /** Matches the `practicable` SQL in queries.ts. */
   const canPractice = (q: Question) => q.status === "reviewed" || q.origin === "practice";
 
@@ -283,7 +319,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         : Promise.resolve([]),
     ]);
     const q = detail.question;
-    const unit = await unitQuestion(attempt, detail);
+    const [unit, symbols] = await Promise.all([unitQuestion(attempt, detail), symbolList(attempt, q.prompt)]);
     const unitPick = responses.find((r) => r.stage === "unit" && r.kind === "submit");
     return {
       attempt: {
@@ -327,6 +363,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
               feedback: unitPick?.feedback ?? null,
             }
           : null,
+      // Notation to define in the optional part of unpack.
+      symbols,
       // Real steps and decoys, shuffled the same way every time for this attempt.
       outlineBank: shuffle(
         [...detail.real, ...detail.decoys].map((s) => ({ id: s.id, outline: s.outline })),
@@ -510,6 +548,42 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       ...result,
     });
     return c.json({ response });
+  });
+
+  // The optional part of unpack: define a notation symbol from the question in
+  // your own words. Writing it again replaces the earlier words and clears the mark.
+  app.post("/attempts/:id/symbols", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    const input = await readJson(c, z.object({ symbol: z.string().max(40), text: z.string().trim().min(1).max(2000) }));
+    if (!input.ok) return input.response;
+    const { symbol, text } = input.data;
+    if (!findSymbols(w.detail.question.prompt).some((s) => s.key === symbol)) {
+      return c.json({ error: "That symbol isn't in this question." }, 400);
+    }
+    await db
+      .insert(symbolDefinitions)
+      .values({ ownerId: w.user.id, attemptId: w.attempt.id, symbol, text })
+      .onConflictDoUpdate({
+        target: [symbolDefinitions.attemptId, symbolDefinitions.symbol],
+        set: { text, matched: null, createdAt: new Date() },
+      });
+    return c.json({ view: await view(w.attempt) });
+  });
+
+  // After seeing the reference meaning: did your definition match it?
+  app.post("/attempts/:id/symbols/:symbol/mark", async (c) => {
+    const w = await workable(c.get("authUserId"), c.req.param("id"));
+    if ("error" in w) return c.json({ error: w.error }, w.status);
+    const input = await readJson(c, z.object({ matched: z.boolean() }));
+    if (!input.ok) return input.response;
+    const [row] = await db
+      .update(symbolDefinitions)
+      .set({ matched: input.data.matched })
+      .where(and(eq(symbolDefinitions.attemptId, w.attempt.id), eq(symbolDefinitions.symbol, c.req.param("symbol"))))
+      .returning({ id: symbolDefinitions.id });
+    if (!row) return c.json({ error: "Write your definition first." }, 409);
+    return c.json({ view: await view(w.attempt) });
   });
 
   // Moves between stages. Going back is always allowed; going forward needs

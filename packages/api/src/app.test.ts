@@ -51,6 +51,8 @@ describe("sign-in check", () => {
     ["POST", "/attempts/00000000-0000-0000-0000-000000000000/stage"],
     ["POST", "/attempts/00000000-0000-0000-0000-000000000000/outline"],
     ["POST", "/attempts/00000000-0000-0000-0000-000000000000/outline/reveal"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/symbols"],
+    ["POST", "/attempts/00000000-0000-0000-0000-000000000000/symbols/in/mark"],
     ["POST", "/attempts/00000000-0000-0000-0000-000000000000/work"],
     ["POST", "/attempts/00000000-0000-0000-0000-000000000000/hint"],
     ["POST", "/attempts/00000000-0000-0000-0000-000000000000/smaller"],

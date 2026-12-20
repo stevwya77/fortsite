@@ -278,6 +278,73 @@ describe("the unit step", () => {
   });
 });
 
+describe("defining symbols in unpack", () => {
+  const prompt = "Prove that for all $n \\in \\mathbb{N}$, if $A \\subseteq B$ then $A \\cap C \\subseteq B$.";
+
+  test("lists the question's symbols, shows the meaning once written, and stops asking once known", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    await review(ctx, questions[0], { prompt });
+    const first = (await start(ctx, questions[0].id)).view;
+    const id = first.attempt.id;
+
+    // Found by code in the order they appear, meanings hidden until written.
+    expect(first.symbols.map((s: any) => s.glyph)).toEqual(["∈", "ℕ", "⊆", "∩"]);
+    expect(first.symbols.every((s: any) => s.meaning === null && s.definition === null)).toBe(true);
+
+    // Only symbols in this question, and a mark needs a definition first.
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/symbols`, { symbol: "forall", text: "every" })).status).toBe(400);
+    expect((await ctx.send("token-alex", "POST", `/attempts/${id}/symbols/in/mark`, { matched: true })).status).toBe(409);
+
+    const defined = await body(
+      await ctx.send("token-alex", "POST", `/attempts/${id}/symbols`, { symbol: "subseteq", text: "everything in A is in B" }),
+    );
+    const sub = defined.view.symbols.find((s: any) => s.key === "subseteq");
+    expect(sub).toMatchObject({ definition: "everything in A is in B", matched: null });
+    expect(sub.meaning).toContain("every element of A is also an element of B");
+    const marked = await body(await ctx.send("token-alex", "POST", `/attempts/${id}/symbols/subseteq/mark`, { matched: true }));
+    expect(marked.view.symbols.find((s: any) => s.key === "subseteq").matched).toBe(true);
+    // Writing it again clears the mark.
+    const again = await body(
+      await ctx.send("token-alex", "POST", `/attempts/${id}/symbols`, { symbol: "subseteq", text: "A is inside B" }),
+    );
+    expect(again.view.symbols.find((s: any) => s.key === "subseteq")).toMatchObject({ definition: "A is inside B", matched: null });
+    await ctx.send("token-alex", "POST", `/attempts/${id}/symbols/subseteq/mark`, { matched: true });
+
+    // No AI, and not mastery evidence.
+    expect(tutor.calls).toHaveLength(0);
+    expect(await db.execute(sql`select * from skill_evidence`).then((r: any) => r.rows ?? r)).toHaveLength(0);
+
+    // Right in one earlier attempt: still asked. Right in two: hidden.
+    const second = (await body(await ctx.send("token-alex", "POST", `/questions/${questions[0].id}/attempts`, { fresh: true })));
+    expect(second.symbols.find((s: any) => s.key === "subseteq")).toMatchObject({ definition: null, meaning: null });
+    await ctx.send("token-alex", "POST", `/attempts/${second.attempt.id}/symbols`, { symbol: "subseteq", text: "A inside B" });
+    await ctx.send("token-alex", "POST", `/attempts/${second.attempt.id}/symbols/subseteq/mark`, { matched: true });
+    const third = (await body(await ctx.send("token-alex", "POST", `/questions/${questions[0].id}/attempts`, { fresh: true })));
+    expect(third.symbols.map((s: any) => s.key)).toEqual(["in", "naturals", "cap"]);
+    // The attempt where it was defined still shows it.
+    expect((await body(await ctx.send("token-alex", "GET", `/attempts/${second.attempt.id}`))).symbols.map((s: any) => s.key)).toContain(
+      "subseteq",
+    );
+  });
+
+  test("another student can't define or see symbols on someone else's attempt", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    await review(ctx, questions[0], { prompt });
+    const id = (await start(ctx, questions[0].id)).view.attempt.id;
+    await ctx.send("token-alex", "POST", `/attempts/${id}/symbols`, { symbol: "in", text: "is a member of" });
+
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/symbols`, { symbol: "in", text: "x" })).status).toBe(404);
+    expect((await ctx.send("token-sam", "POST", `/attempts/${id}/symbols/in/mark`, { matched: true })).status).toBe(404);
+    // Sam's own attempt at the same prompt starts fresh: Alex's words don't show.
+    const sam = await bank(ctx, { token: "token-sam" });
+    await review(ctx, sam.questions[0], { prompt }, "token-sam");
+    const samView = (await start(ctx, sam.questions[0].id, "token-sam")).view;
+    expect(samView.symbols.every((s: any) => s.definition === null)).toBe(true);
+  });
+});
+
 describe("the five stages", () => {
   test("unpack, outline, set up, solve and check, end to end", async () => {
     const { ctx, tutor } = context();
