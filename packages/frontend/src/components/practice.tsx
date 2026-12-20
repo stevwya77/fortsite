@@ -35,7 +35,7 @@ const CONFIDENCE = ['Guessing', 'Unsure', 'Fairly sure', 'Certain']
 /**
  * Works one question in five stages, one stage on screen at a time with just
  * the question and a back button around it. What the student has settled so
- * far (units, goal, givens, outline, each step's work) stays in the margin notes.
+ * far (goal, givens, outline, each step's work) stays in the margin notes.
  */
 export function Practice({
   attemptId,
@@ -114,11 +114,11 @@ export function Practice({
           {context && `${context} · `}
           Question {question.label}
           {question.points !== null && ` · ${question.points} points`}
-          {/* The topic would give away the unit step's answer. */}
-          {question.topic && !attempt.unitPending && ` · ${question.topic}`}
           {question.origin === 'practice' && ' · written by the AI'}
         </p>
         <RichText text={question.prompt} />
+        {/* Hidden until the unit step is answered: the units are its answer. */}
+        {!attempt.unitPending && <UnitTags units={view.unit?.answer ?? (question.topic ? [question.topic] : [])} />}
       </article>
 
       {openChild && (
@@ -196,16 +196,15 @@ function latestWork(responses: StageResponse[], stage: Stage, step: number | nul
 
 /**
  * Everything the student has settled so far, kept in the margin for the whole
- * question: the units, the goal and givens, the outline, the set-up and each
+ * question: the goal and givens, the outline, the set-up and each
  * step's work. Open beside the work on wide screens; a tap away on phones.
  */
 function PinnedNotes({ view }: { view: AttemptView }) {
   const { attempt, outline, responses } = view
   const [open, setOpen] = useState(() => window.matchMedia('(min-width: 768px)').matches)
-  const units = view.unit?.answer
   const setup = latestWork(responses, 'setup', null)
   const steps = (outline ?? []).map((_, i) => latestWork(responses, 'solve', i))
-  if (!units?.length && !attempt.goalNote && !attempt.givensNote) return null
+  if (!attempt.goalNote && !attempt.givensNote) return null
   return (
     <aside className="order-first flex flex-col gap-3 self-start rounded-lg border bg-muted/30 p-3 text-sm md:sticky md:top-4 md:order-none md:max-h-[calc(100svh-2rem)] md:overflow-y-auto">
       <button
@@ -217,11 +216,6 @@ function PinnedNotes({ view }: { view: AttemptView }) {
         <ChevronDown className={`ml-auto size-3 md:hidden ${open ? 'rotate-180' : ''}`} />
       </button>
       <div className={`flex-col gap-3 ${open ? 'flex' : 'hidden md:flex'}`}>
-        {units && units.length > 0 && (
-          <Note title="Units">
-            <p>{units.join(', ')}</p>
-          </Note>
-        )}
         {attempt.goalNote && (
           <Note title="Goal">
             <p className="whitespace-pre-wrap">{attempt.goalNote}</p>
@@ -258,6 +252,20 @@ function PinnedNotes({ view }: { view: AttemptView }) {
         )}
       </div>
     </aside>
+  )
+}
+
+/** The question's units as small tags, under the prompt once the unit step is done. */
+function UnitTags({ units }: { units: string[] }) {
+  if (!units.length) return null
+  return (
+    <ul className="flex flex-wrap gap-1.5 pt-1" aria-label="Units">
+      {units.map((u) => (
+        <li key={u} className="rounded-md border bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground">
+          {u}
+        </li>
+      ))}
+    </ul>
   )
 }
 

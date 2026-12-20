@@ -105,7 +105,6 @@ describe("choosing what's next", () => {
   const q = (id: string, skillIds: string[], extra: Partial<Candidate> = {}): Candidate => ({
     id,
     label: id,
-    topic: null,
     origin: "exam",
     realSteps: 3,
     skillIds,

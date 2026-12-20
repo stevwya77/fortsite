@@ -190,7 +190,6 @@ export async function attemptRecords(db: Db, userId: string): Promise<AttemptRec
 export type Candidate = {
   id: string;
   label: string;
-  topic: string | null;
   origin: "exam" | "practice";
   realSteps: number;
   skillIds: string[];
@@ -206,7 +205,6 @@ export async function practiceCandidates(db: Db, userId: string, courseId: strin
     .select({
       id: questions.id,
       label: questions.label,
-      topic: questions.topic,
       origin: questions.origin,
       realSteps: realStepCount,
     })
@@ -281,7 +279,6 @@ export type NextItem = {
   /** For a learn item: the skill to drill. Start it with POST /skills/:id/practice. */
   skillId: string | null;
   label: string | null;
-  topic: string | null;
   skillIds: string[];
   reason: string;
   attemptId: string | null;
@@ -341,7 +338,6 @@ export function planNext(
       questionId: c.id,
       skillId: null,
       label: c.label,
-      topic: c.topic,
       skillIds: c.skillIds,
       reason,
       attemptId: c.openAttemptId,
@@ -426,7 +422,6 @@ export function planNext(
       questionId: pick?.id ?? null,
       skillId,
       label: pick?.label ?? null,
-      topic: pick?.topic ?? null,
       skillIds: pick?.skillIds ?? [skillId],
       reason,
       attemptId: null,
@@ -453,7 +448,8 @@ export function planNext(
         a.realSteps - b.realSteps,
     )
     .slice(0, limits.new)) {
-    let reason = c.skillIds.length ? `New question using ${list(c.skillIds)}.` : "New question.";
+    // No topic or skill names: they'd give away the question's unit step.
+    let reason = "New question, not tried yet.";
     if (weights && shareOf(c) > 0) reason += ` Its skills are worth about ${percent(shareOf(c))} of the exam.`;
     else if (weekOf && latestWeek(c) > 0) reason += ` From week ${latestWeek(c)}.`;
     items.push(item(c, "new", reason));
