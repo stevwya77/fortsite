@@ -9,7 +9,7 @@
  * writes "...$$ Recall that..." on one line, which otherwise swallows the
  * rest of the text into one broken formula.
  */
-export function displayMathOnOwnLines(text: string) {
+function displayMathOnOwnLines(text: string) {
   return text.replace(/\$\$([\s\S]+?)\$\$/g, (_, math: string) => `\n\n$$\n${math.trim()}\n$$\n\n`)
 }
 

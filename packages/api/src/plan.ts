@@ -21,11 +21,14 @@ export type StudyMode = (typeof schema.studyMode.enumValues)[number];
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
+/** A moment's UTC date as YYYY-MM-DD. */
+export const isoDay = (d: Date) => d.toISOString().slice(0, 10);
+
 /** A real calendar date written YYYY-MM-DD. */
 export function isIsoDate(value: string) {
   if (!ISO_DATE.test(value)) return false;
   const d = new Date(`${value}T00:00:00Z`);
-  return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
+  return !Number.isNaN(d.getTime()) && isoDay(d) === value;
 }
 
 /** Whole days from one YYYY-MM-DD date to another. */
@@ -109,7 +112,7 @@ export async function saveRubric(db: Db, documentId: string, courseId: string, r
 // Reading the plan.
 
 /** The course's syllabus weeks, in order, each with the skills it teaches. */
-export async function loadWeeks(db: Db, courseId: string) {
+async function loadWeeks(db: Db, courseId: string) {
   const rows = await db.select().from(syllabusWeeks).where(eq(syllabusWeeks.courseId, courseId)).orderBy(asc(syllabusWeeks.week));
   const tags = rows.length
     ? await db.select().from(syllabusWeekSkills).where(inArray(syllabusWeekSkills.weekId, rows.map((w) => w.id)))
@@ -127,7 +130,7 @@ export async function loadWeeks(db: Db, courseId: string) {
 
 export type Week = Awaited<ReturnType<typeof loadWeeks>>[number];
 
-export async function loadExams(db: Db, courseId: string) {
+async function loadExams(db: Db, courseId: string) {
   const rows = await db.select().from(courseExams).where(eq(courseExams.courseId, courseId)).orderBy(asc(courseExams.date));
   return rows.map(publicExam);
 }
@@ -165,7 +168,7 @@ export type WeightSource = { kind: "rubric" | "exam" | "practice_exam"; document
  * points are missing), and a question's share is split between its skills.
  * Only reviewed questions count. Null when there's nothing to go on.
  */
-export async function examWeights(
+async function examWeights(
   db: Db,
   userId: string,
   courseId: string,
@@ -243,7 +246,7 @@ export function weekOfSkills(weeks: Week[], skillList: { id: string; unit: strin
 }
 
 /** The latest week that has started by `today`, or null before the first one (or with no dates). */
-export function currentWeek(weeks: Week[], today: string) {
+function currentWeek(weeks: Week[], today: string) {
   return weeks.filter((w) => w.startsOn && w.startsOn <= today).at(-1) ?? null;
 }
 
@@ -330,7 +333,7 @@ export async function studyPlan(
  * accepted when it's within a day of the server's; else the server's date.
  */
 export function studentToday(param: string | undefined, now = new Date()) {
-  const server = now.toISOString().slice(0, 10);
+  const server = isoDay(now);
   if (param && isIsoDate(param) && Math.abs(daysBetween(server, param)) <= 1) return param;
   return server;
 }

@@ -33,6 +33,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
 | AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
+| Notation symbols | Plain pattern matching, no AI | Inside the API | `packages/api/src/symbols.ts` |
 | Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/mastery.ts`, `progress.ts` |
 | Study modes | Plain code over the course plan; the AI only reads syllabi and rubrics | Inside the API | `packages/api/src/plan.ts`, `course-docs.ts` |
 | Engagement (readiness, feedback, reminders) | Plain code over mastery and attempt history, no AI | Inside the API; calendar file made in the browser | `packages/api/src/engagement.ts`, `progress.ts` |
@@ -86,6 +87,8 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `DELETE /attempts/:id` | Deletes an attempt, its smaller problems and their photos |
 | `POST /attempts/:id/unit` | Before stage 1: checks which units the question uses (`units`), one try |
 | `POST /attempts/:id/unpack` | Stage 1: saves the goal and givens (`goal`, `givens`) and checks them |
+| `POST /attempts/:id/symbols` | Stage 1, optional: saves the student's own definition of a notation symbol in the question (`symbol`, `text`), then shows its meaning |
+| `POST /attempts/:id/symbols/:symbol/mark` | Stage 1, optional: the student's mark of whether their definition matched the meaning (`matched`) |
 | `POST /attempts/:id/stage` | Moves to another stage (`stage`) |
 | `POST /attempts/:id/outline` | Stage 2: checks an outline order (`stepIds`) |
 | `POST /attempts/:id/outline/reveal` | Stage 2: shows the outline, recorded as a big hint |
@@ -122,7 +125,7 @@ Before stage 1, a quick **unit step** asks which units of the course the questio
 4. **Solve.** One outline step on screen at a time, with buttons to move between them (unsent work is kept). The student sends each step's work, typed or as a photo of handwriting, and the AI checks that step.
 5. **Check.** The student writes the final answer and how it meets the goal. DFA, NFA and regex answers are checked exactly by code, which reports the shortest string the answer gets wrong. Other answers are checked by the AI. The student then rates their confidence and finishes.
 
-**The screen while solving** shows only the question, one back button, the current stage (with a small link back to the one before) and the margin notes. The app header, course picker and tabs are hidden until the student leaves. The margin notes collect what the student has settled so far, in order: the goal, givens, outline, the latest set-up work and each step's latest work with its verdict. They sit beside the work on wide screens and fold into a tap-to-open panel above it on phones.
+**The screen while solving** shows only the question, one back button, the current stage (with a small link back to the one before) and the margin notes. The app header, course picker and tabs are hidden until the student leaves. The margin notes collect what the student has settled so far, in order: the goal, givens, the student's symbol definitions, outline, the latest set-up work and each step's latest work with its verdict. They sit beside the work on wide screens and fold into a tap-to-open panel above it on phones.
 
 **Hints:** up to three per stage or step, each more direct (a guiding question, then the idea it relies on, then the move in words), never the work itself.
 
@@ -216,4 +219,8 @@ Mastery, review dates, the readiness estimate and the feedback notes aren't stor
 
 ### Backlog
 
-Ideas to pick up later, not tied to a milestone yet. Empty for now: the last item (offer, never require, a syllabus upload after picking a course) came with study modes, where the Study tab offers "Add syllabus or exams" and everything stays open without one.
+Ideas to pick up later, not tied to a milestone yet. Nothing here is started.
+
+- **An interactive set-up stage.** Replace stage 3 (set up) with an interactive breakdown of the outline, now that outlines list every step. This is where more interactivity would go, rather than inside the solve steps.
+- **Shared question banks.** Opt-in banks shared between students of the same course or school: question text and solution steps only, never anyone's work or results (see [privacy](privacy.md#planned)).
+- **Bigger uploads.** Direct-to-S3 uploads for files over the 4 MB Lambda limit.

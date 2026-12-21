@@ -9,7 +9,7 @@ import type { AuthProvider } from "./auth";
  * listening on 127.0.0.1. The Lambda handler (index.ts) never imports it; a
  * test checks that.
  */
-export const DEV_AUTH_PREFIX = "dev_";
+const DEV_AUTH_PREFIX = "dev_";
 
 /** The default local student, matching the frontend's default token `dev:student`. */
 export const DEV_STUDENT = `${DEV_AUTH_PREFIX}student`;

@@ -60,14 +60,6 @@ const PATTERNS = SYMBOLS.map((s) => {
   return { symbol: s, re: new RegExp(parts.join("|")) };
 });
 
-const BY_KEY = new Map(SYMBOLS.map((s) => [s.key, s]));
-
-/** The listed symbol with this key, without its patterns, or null. */
-export function notationSymbol(key: string): NotationSymbol | null {
-  const s = BY_KEY.get(key);
-  return s ? { key: s.key, glyph: s.glyph, meaning: s.meaning } : null;
-}
-
 /** The notation symbols in a question's text, in the order they first appear. */
 export function findSymbols(text: string): NotationSymbol[] {
   // \not\in is ∉, not ¬ and ∈.

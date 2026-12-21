@@ -10,7 +10,7 @@ import { Button } from '@/components/ui/button'
  *
  * Components use these wrappers, never `@clerk/react` directly.
  */
-export const devAuth = import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH === '1'
+const devAuth = import.meta.env.DEV && import.meta.env.VITE_DEV_AUTH === '1'
 
 const DEV_NAME = /^[a-z0-9-]{1,32}$/
 const STORAGE_KEY = 'fortsite-dev-user'
