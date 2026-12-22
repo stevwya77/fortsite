@@ -2,11 +2,11 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { schema, type Db } from "./db";
 import { UUID } from "./http";
 
-// Database reads and writes shared by the route files (app.ts, practice.ts,
-// progress.ts, plan.ts). The owned* lookups return null for a malformed ID, a
-// missing row, or another student's row alike, so routes answer all three with 404.
+// Database reads and writes shared by the route files. The owned* lookups
+// return null for a malformed ID, a missing row, or another student's row
+// alike, so routes answer all three with 404.
 
-const { courses, documents, questions, skills, skillPrerequisites, steps, stepSkills } = schema;
+const { courses, documents, questions, skills, skillPrerequisites, steps, stepSkills, users } = schema;
 
 /** Groups items by a key, keeping their order within each group. */
 export function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
@@ -18,6 +18,25 @@ export function groupBy<T, K>(items: T[], key: (item: T) => K): Map<K, T[]> {
     else groups.set(k, [item]);
   }
   return groups;
+}
+
+/**
+ * Finds the signed-in student's row, creating it on first visit. Every
+ * request needs it, so it looks first and writes only when the row is missing.
+ */
+export async function findOrCreateUser(db: Db, authUserId: string) {
+  const find = async () => (await db.select().from(users).where(eq(users.authUserId, authUserId)))[0];
+  const existing = await find();
+  if (existing) return existing;
+  const [created] = await db
+    .insert(users)
+    .values({ authUserId })
+    .onConflictDoNothing({ target: users.authUserId })
+    .returning();
+  // No row back means a request running at the same moment created it.
+  const user = created ?? (await find());
+  if (!user) throw new Error("User row missing after insert");
+  return user;
 }
 
 /** A course, only if this student owns it. A malformed ID is the same as a missing one. */
@@ -64,6 +83,23 @@ export async function ownedSkill(db: Db, userId: string, id: string) {
 /** What the API sends back for a course. */
 export function publicCourse(course: schema.Course) {
   return { id: course.id, name: course.name, mode: course.mode, createdAt: course.createdAt };
+}
+
+/** What the API sends back for a document: no storage key, no owner ID. */
+export function publicDocument(doc: schema.Document) {
+  return {
+    id: doc.id,
+    courseId: doc.courseId,
+    extractionStatus: doc.extractionStatus,
+    extractionError: doc.extractionError,
+    kind: doc.kind,
+    title: doc.title,
+    season: doc.season,
+    year: doc.year,
+    contentType: doc.contentType,
+    sizeBytes: doc.sizeBytes,
+    createdAt: doc.createdAt,
+  };
 }
 
 /**

@@ -513,7 +513,7 @@ describe("deleting a document while it's being split", () => {
 
 describe("error logging", () => {
   test("database errors keep the reason but drop the query's values", async () => {
-    const { describeError } = await import("./app");
+    const { describeError } = await import("./http");
     const dbError = new Error('Failed query: insert into "questions" ...\nparams: Prove that sqrt 2 is irrational', {
       cause: Object.assign(new Error('violates foreign key constraint "questions_document_id_documents_id_fk"'), { code: "23503" }),
     });

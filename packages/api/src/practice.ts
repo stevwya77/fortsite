@@ -8,7 +8,7 @@ import { isMastered } from "./mastery";
 import { readJson, UUID, type CurrentUser, type Env } from "./http";
 import { attemptRecords, loadProgress, pickForSkill, practiceCandidates, readinessChange } from "./progress";
 import { groupBy, insertSteps, ownedQuestion, ownedSkill, practicable, realStepCount } from "./queries";
-import type { FileStorage } from "./storage";
+import { userPrefix, type FileStorage } from "./storage";
 import { findSymbols, knowsSymbol } from "./symbols";
 import { TutorError, type Feedback, type Tutor, type WorkStage } from "./tutor";
 
@@ -40,10 +40,9 @@ type Deps = {
   storage: FileStorage;
   tutor: Tutor | null;
   currentUser: CurrentUser;
-  userPrefix: (userId: string) => string;
 };
 
-export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser, userPrefix }: Deps) {
+export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser }: Deps) {
   async function ownedAttempt(authUserId: string, id: string) {
     if (!UUID.test(id)) return null;
     const user = await currentUser(authUserId);
