@@ -14,7 +14,7 @@ This page describes how the app is built today. It is a design commitment, not a
 | Upload details (title, kind, term, size) | App database (`documents` table) | The uploader only |
 | Courses, skills, questions and solution steps | App database | The student who created them |
 | Photos of handwritten work | Private S3 bucket | The student only |
-| Typed notes and work, feedback, hints, confidence ratings | App database (`attempts`, `stage_responses`) | The student only |
+| Typed notes and work, symbol definitions, feedback, hints, confidence ratings | App database (`attempts`, `stage_responses`, `symbol_definitions`) | The student only |
 | Mastery evidence (how each checked step went, per skill) | App database (`skill_evidence`) | The student only |
 | Course plan: syllabus weeks, exam dates, rubric points, study mode | App database (`syllabus_weeks`, `course_exams`, `rubric_weights`, `courses`) | The student only |
 
@@ -22,7 +22,7 @@ Mastery estimates, review dates, the exam readiness estimate and the feedback no
 
 ## Rules the code follows
 
-- **Every route checks who is asking.** Every API route except the health check requires a valid Clerk sign-in token. Unknown routes are refused too.
+- **Every route checks who is asking.** Every API route except the health check requires a valid Clerk sign-in token. Unknown routes are refused too. The offline dev sign-in (for coding without accounts) exists only in the local API on 127.0.0.1 and the Vite dev server; the deployed app never includes it.
 - **Students see only their own data.** Every database query filters on the signed-in student. Someone else's document looks exactly like a missing one.
 - **Files stay private.** The S3 bucket is not public. To open a file, the API issues a link that only works for 5 minutes, and only to the file's owner.
 - **File names stay out of storage.** Files are stored by random ID, so a file named after a student doesn't put their name into storage paths.
@@ -31,7 +31,7 @@ Mastery estimates, review dates, the exam readiness estimate and the feedback no
 - **Logs never contain tokens or keys.** When a sign-in is rejected, only the reason is logged.
 - **Only what's needed goes to the AI.** Splitting an exam sends the AI the file itself, the course name and the course's skill names. Reading a syllabus or rubric sends the same, plus the term on the upload; the AI is told to leave out staff names and contact details. Checking work or giving a hint sends the question, its stored solution, the student's typed notes and work, and the photo of work if there is one. No user ID, name or email is sent with either. The file goes as-is, so anything printed on it (such as a name on a graded exam) is part of what the AI reads; it's told never to copy names, IDs or signatures into its output.
 - **For now the AI is Google's free Gemini tier, which is not private.** Google's [pricing page](https://ai.google.dev/gemini-api/docs/pricing) says free-tier content is used to improve its products, and its terms allow human review. That's acceptable while the only user is the developer testing with blank course exams. Don't split graded work or anything with a name on it while Gemini's free tier is in use, and keep names off photos of your work. **Before anyone else uses the app**, it must switch to a paid AI: Claude (Anthropic's [commercial terms](https://www.anthropic.com/legal/commercial-terms) currently say API inputs and outputs aren't used for training) or Gemini's paid tier. Setting `AnthropicApiKey` switches to Claude.
-- **The AI only runs when asked.** Nothing is sent to the AI until the student presses "Split into questions" (or "Read syllabus", "Read rubric") on a file, or sends work to be checked or asks for a hint. Outline orders and DFA, NFA and regex answers are checked by code and never sent to the AI.
+- **The AI only runs when asked.** Nothing is sent to the AI until the student presses "Split into questions" (or "Read syllabus", "Read rubric") on a file, or sends work to be checked or asks for a hint. Outline orders, symbol definitions and DFA, NFA and regex answers are handled by code and never sent to the AI.
 - **Review reminders stay on the device.** "Add to my calendar" builds the calendar file in the browser for the student to save; the app sends no email or notifications and stores no contact details.
 - **Photos of work stay private.** They're stored by ID, never by file name, are only shown to their owner through 5-minute links, and are deleted with their attempt, question or document.
 

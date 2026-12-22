@@ -79,7 +79,7 @@ const readinessShares = (skillList: ReadinessSkill[], candidates: Candidate[], p
  * The exam readiness estimate for the Study tab (src/engagement.ts), with the
  * score a week ago to compare against. Null when no skill can count yet.
  */
-export async function courseReadiness(
+async function courseReadiness(
   db: Db,
   userId: string,
   skillList: ReadinessSkill[],

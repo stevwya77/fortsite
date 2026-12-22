@@ -17,6 +17,7 @@ import { createLocalDb } from "./db/local";
 import * as schema from "./db/schema";
 import { DEV_STUDENT } from "./dev-auth";
 import { DAY_MS, type Outcome } from "./mastery";
+import { isoDay } from "./plan";
 import { insertSteps } from "./queries";
 import { createLocalStorage, type FileStorage } from "./storage";
 
@@ -244,8 +245,6 @@ async function coverPdf(): Promise<Uint8Array> {
   lines.forEach((text, i) => page.drawText(text, { x: 72, y: 700 - i * 22, size: i ? 12 : 18, font }));
   return pdf.save();
 }
-
-const isoDay = (d: Date) => d.toISOString().slice(0, 10);
 
 /**
  * Adds the made-up course, questions and history for one student. Uses the
