@@ -1,35 +1,61 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { Settings as SettingsIcon } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
 import { Documents } from '@/components/documents'
 import { Plan } from '@/components/plan'
-import { Study } from '@/components/progress'
+import { Greeting, Home } from '@/components/home'
+import { Progress } from '@/components/progress'
 import { inputClass } from '@/components/form'
 import { Review } from '@/components/review'
+import { Settings } from '@/components/settings'
 import { Skills } from '@/components/skills'
 import { Practice } from '@/features/practice/practice'
-import { json, useApi, type Course, type Skill, type Starter } from '@/lib/api'
+import { json, useApi, type Course, type Skill, type Starter, type StudySession } from '@/lib/api'
+import { UserButton } from '@/lib/auth'
+import { startPractice } from '@/lib/start-practice'
 
 type View =
-  | { name: 'study' }
+  | { name: 'home' }
+  | { name: 'progress'; showMap?: boolean }
   | { name: 'plan' }
   | { name: 'files' }
   | { name: 'bank' }
   | { name: 'skills' }
   | { name: 'review'; documentId: string }
-  /** `from` is the tab to go back to. */
-  | { name: 'practice'; attemptId: string; from: 'study' | 'bank' }
+  /** `from` is the page to go back to. */
+  | { name: 'practice'; attemptId: string; from: From; session?: { items: StudySession['items']; index: number } }
+
+type From = 'home' | 'progress' | 'bank'
+
+const BACK_LABEL: Record<From, string> = {
+  home: 'Back to Home',
+  progress: 'Back to Progress',
+  bank: 'Back to the bank',
+}
+
+/** The tabs of the Courses page. */
+const COURSE_TABS = [
+  { name: 'files', label: 'Files' },
+  { name: 'bank', label: 'Question bank' },
+  { name: 'plan', label: 'Plan' },
+  { name: 'skills', label: 'Skills' },
+] as const
 
 const COURSE_KEY = 'fortsite.courseId'
 
-/** The signed-in app: pick a course, then work with its files, question bank and skills. */
-export function Workspace({ onFocusChange }: { onFocusChange?: (focused: boolean) => void }) {
+/**
+ * The signed-in app: Home, the course's own material, and progress, for one
+ * course at a time. While working a question, only that question shows.
+ */
+export function Workspace() {
   const api = useApi()
   const [courses, setCourses] = useState<Course[] | null>(null)
   const [starters, setStarters] = useState<Starter[]>([])
   const [courseId, setCourseId] = useState<string | null>(() => localStorage.getItem(COURSE_KEY))
   const [skills, setSkills] = useState<Skill[]>([])
-  const [view, setView] = useState<View>({ name: 'study' })
+  const [view, setView] = useState<View>({ name: 'home' })
+  const [settings, setSettings] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const loadCourses = useCallback(async () => {
@@ -52,11 +78,6 @@ export function Workspace({ onFocusChange }: { onFocusChange?: (focused: boolean
     if (course) localStorage.setItem(COURSE_KEY, course.id)
   }, [course])
 
-  const focused = view.name === 'practice'
-  useEffect(() => {
-    onFocusChange?.(focused)
-  }, [focused, onFocusChange])
-
   const loadSkills = useCallback(async () => {
     if (!course) return setSkills([])
     try {
@@ -71,114 +92,192 @@ export function Workspace({ onFocusChange }: { onFocusChange?: (focused: boolean
     loadSkills()
   }, [loadSkills])
 
-  if (courses === null) {
-    return <p className="text-sm text-muted-foreground">{error ?? 'Loading…'}</p>
+  const go = (next: View) => {
+    setSettings(false)
+    setView(next)
+    window.scrollTo({ top: 0 })
   }
 
-  if (!course) {
+  if (view.name === 'practice' && course) {
+    const { from, session } = view
+    const nextItem = session?.items[session.index + 1]
     return (
-      <main className="flex flex-col gap-8">
-        <NewCourse starters={starters} onCreated={(c) => (setCourseId(c.id), loadCourses())} first />
+      <main className="mx-auto flex min-h-svh max-w-5xl flex-col gap-6 p-6">
+        <Practice
+          key={view.attemptId}
+          attemptId={view.attemptId}
+          backLabel={BACK_LABEL[from]}
+          onOpen={(attemptId) => go({ ...view, attemptId })}
+          onExit={() => go({ name: from })}
+          session={
+            session && {
+              number: session.index + 1,
+              total: session.items.length,
+              onNext: nextItem
+                ? async () => {
+                    const attemptId = await startPractice(api, nextItem)
+                    go({ name: 'practice', attemptId, from, session: { items: session.items, index: session.index + 1 } })
+                  }
+                : null,
+            }
+          }
+        />
       </main>
     )
   }
 
-  const tabs: { name: View['name']; label: string }[] = [
-    { name: 'study', label: 'Study' },
-    { name: 'plan', label: 'Plan' },
-    { name: 'files', label: 'Files' },
-    { name: 'bank', label: 'Question bank' },
-    { name: 'skills', label: `Skills (${skills.length})` },
+  const inCourse = view.name === 'review' || COURSE_TABS.some((t) => t.name === view.name)
+  const pages: { label: string; view: View; current: boolean }[] = [
+    { label: 'Home', view: { name: 'home' }, current: view.name === 'home' },
+    { label: 'Courses', view: { name: 'files' }, current: inCourse },
+    { label: 'Progress', view: { name: 'progress' }, current: view.name === 'progress' },
   ]
+  const practiceFrom = (from: From) => (attemptId: string) => go({ name: 'practice', attemptId, from })
+  const created = (c: Course) => {
+    setCourseId(c.id)
+    loadCourses()
+    go({ name: 'home' })
+  }
 
   return (
-    <main className="flex flex-col gap-6">
-      <div className={`flex flex-wrap items-end gap-3 ${focused ? 'hidden' : ''}`}>
-        <label className="flex flex-col gap-1 text-sm">
-          Course
-          <select
-            className={inputClass}
-            value={course.id}
-            onChange={(e) => {
-              setCourseId(e.target.value)
-              setView({ name: 'study' })
-            }}
-          >
-            {courses.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name}
-              </option>
+    <div className="mx-auto flex min-h-svh max-w-4xl flex-col gap-6 p-6">
+      <header className="flex flex-wrap items-center gap-x-6 gap-y-3">
+        <p className="font-heading text-xl font-semibold">Fortsite</p>
+        {course && (
+          <nav aria-label="Main" className="order-last flex w-full gap-1 sm:order-none sm:w-auto">
+            {pages.map((p) => (
+              <Button
+                key={p.label}
+                variant={p.current && !settings ? 'secondary' : 'ghost'}
+                aria-current={p.current && !settings ? 'page' : undefined}
+                onClick={() => go(p.view)}
+              >
+                {p.label}
+              </Button>
             ))}
-          </select>
-        </label>
-        <NewCourseToggle starters={starters} onCreated={(c) => (setCourseId(c.id), loadCourses())} />
-      </div>
-
-      <nav className={`flex gap-1 border-b ${focused ? 'hidden' : ''}`}>
-        {tabs.map((t) => (
-          <button
-            key={t.name}
-            onClick={() => setView({ name: t.name } as View)}
-            className={`-mb-px border-b-2 px-3 py-2 text-sm font-medium ${
-              view.name === t.name ||
-              (view.name === 'review' && t.name === 'files') ||
-              (view.name === 'practice' && t.name === view.from)
-                ? 'border-foreground'
-                : 'border-transparent text-muted-foreground hover:text-foreground'
-            }`}
+          </nav>
+        )}
+        <div className="ml-auto flex min-w-0 items-center gap-2">
+          {course && (
+            <select
+              aria-label="Course"
+              className={`${inputClass} max-w-32 truncate sm:max-w-44`}
+              value={course.id}
+              onChange={(e) => {
+                setCourseId(e.target.value)
+                go({ name: 'home' })
+              }}
+            >
+              {courses?.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          )}
+          <Button
+            size="icon"
+            variant={settings ? 'secondary' : 'ghost'}
+            onClick={() => setSettings(!settings)}
+            aria-pressed={settings}
+            aria-label="Settings"
+            title="Settings"
           >
-            {t.label}
-          </button>
-        ))}
-      </nav>
+            <SettingsIcon />
+          </Button>
+          <UserButton />
+        </div>
+      </header>
 
-      {error && <p className="text-sm text-destructive">{error}</p>}
+      {settings && <Settings onBack={() => setSettings(false)} />}
 
-      {view.name === 'study' && (
-        <Study
-          course={course}
-          skills={skills}
-          onPractice={(attemptId) => setView({ name: 'practice', attemptId, from: 'study' })}
-          onPlan={() => setView({ name: 'plan' })}
-          onCourseChanged={loadCourses}
-        />
-      )}
-      {view.name === 'plan' && <Plan course={course} skills={skills} onFiles={() => setView({ name: 'files' })} />}
-      {view.name === 'files' && (
-        <Documents
-          course={course}
-          courses={courses}
-          onReview={(documentId) => setView({ name: 'review', documentId })}
-          onPlan={() => setView({ name: 'plan' })}
-          onSkillsChanged={loadSkills}
-        />
-      )}
-      {view.name === 'review' && (
-        <Review
-          documentId={view.documentId}
-          skills={skills}
-          onBack={() => setView({ name: 'files' })}
-          onSkillsChanged={loadSkills}
-        />
-      )}
-      {view.name === 'bank' && (
-        <Bank
-          course={course}
-          skills={skills}
-          onPractice={(attemptId) => setView({ name: 'practice', attemptId, from: 'bank' })}
-        />
-      )}
-      {view.name === 'practice' && (
-        <Practice
-          key={view.attemptId}
-          attemptId={view.attemptId}
-          backLabel={view.from === 'study' ? 'Back to Study' : 'Back to the bank'}
-          onOpen={(attemptId) => setView({ name: 'practice', attemptId, from: view.from })}
-          onExit={() => setView(view.from === 'study' ? { name: 'study' } : { name: 'bank' })}
-        />
-      )}
-      {view.name === 'skills' && <Skills course={course} skills={skills} onChanged={loadSkills} />}
-    </main>
+      {/* Kept mounted while on Settings so the open page and unsaved edits survive the trip. */}
+      <main className={settings ? 'hidden' : 'flex flex-col gap-6'}>
+        {error && <p className="text-sm text-destructive">{error}</p>}
+        {courses === null ? (
+          !error && <p className="text-sm text-muted-foreground">Loading…</p>
+        ) : !course ? (
+          <>
+            <Greeting />
+            <NewCourse starters={starters} onCreated={created} first />
+          </>
+        ) : (
+          <>
+            {inCourse && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h1 className="font-heading text-2xl font-semibold">{course.name}</h1>
+                  <NewCourseToggle starters={starters} onCreated={created} />
+                </div>
+                <nav aria-label="Course" className="flex gap-1 overflow-x-auto border-b">
+                  {COURSE_TABS.map((t) => {
+                    const current = view.name === t.name || (view.name === 'review' && t.name === 'files')
+                    return (
+                      <button
+                        key={t.name}
+                        onClick={() => go({ name: t.name })}
+                        aria-current={current ? 'page' : undefined}
+                        className={`shrink-0 border-b-2 px-3 py-2 text-sm font-medium ${
+                          current ? 'border-primary' : 'border-transparent text-muted-foreground hover:text-foreground'
+                        }`}
+                      >
+                        {t.label}
+                      </button>
+                    )
+                  })}
+                </nav>
+              </>
+            )}
+
+            {view.name === 'home' && (
+              <Home
+                key={course.id}
+                course={course}
+                onSession={(session, attemptId) =>
+                  go({ name: 'practice', attemptId, from: 'home', session: { items: session.items, index: 0 } })
+                }
+                onPractice={practiceFrom('home')}
+                onFiles={() => go({ name: 'files' })}
+                onBank={() => go({ name: 'bank' })}
+                onPlan={() => go({ name: 'plan' })}
+                onReview={(documentId) => go({ name: 'review', documentId })}
+                onSkillMap={() => go({ name: 'progress', showMap: true })}
+              />
+            )}
+            {view.name === 'progress' && (
+              <Progress
+                course={course}
+                skills={skills}
+                onPractice={practiceFrom('progress')}
+                onPlan={() => go({ name: 'plan' })}
+                onCourseChanged={loadCourses}
+                showMap={view.showMap}
+              />
+            )}
+            {view.name === 'plan' && <Plan course={course} skills={skills} onFiles={() => go({ name: 'files' })} />}
+            {view.name === 'files' && (
+              <Documents
+                course={course}
+                courses={courses}
+                onReview={(documentId) => go({ name: 'review', documentId })}
+                onPlan={() => go({ name: 'plan' })}
+                onSkillsChanged={loadSkills}
+              />
+            )}
+            {view.name === 'review' && (
+              <Review
+                documentId={view.documentId}
+                skills={skills}
+                onBack={() => go({ name: 'files' })}
+                onSkillsChanged={loadSkills}
+              />
+            )}
+            {view.name === 'bank' && <Bank course={course} skills={skills} onPractice={practiceFrom('bank')} />}
+            {view.name === 'skills' && <Skills course={course} skills={skills} onChanged={loadSkills} />}
+          </>
+        )}
+      </main>
+    </div>
   )
 }
 
@@ -234,7 +333,7 @@ function NewCourse({
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <h2 className="font-heading text-lg font-semibold">{first ? 'Add your first course' : 'New course'}</h2>
       {first && (
         <p className="text-sm text-muted-foreground">

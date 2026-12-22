@@ -12,14 +12,14 @@ export function Settings({ onBack }: { onBack: () => void }) {
         </Button>
       </div>
 
-      <section className="flex flex-col gap-1 rounded-lg border p-4">
+      <section className="flex flex-col gap-1 rounded-xl border bg-card p-4">
         <h3 className="font-heading text-base font-semibold">Sign-in and email</h3>
         <p className="text-sm text-muted-foreground">
           To change your email or sign out, click your picture in the top right corner.
         </p>
       </section>
 
-      <section className="flex flex-col gap-1 rounded-lg border p-4">
+      <section className="flex flex-col gap-1 rounded-xl border bg-card p-4">
         <h3 className="font-heading text-base font-semibold">Your privacy</h3>
         <p className="text-sm text-muted-foreground">
           Everything you upload is private to you. Nobody else can see your files, questions, skills or practice.

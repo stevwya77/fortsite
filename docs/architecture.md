@@ -34,7 +34,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
 | Notation symbols | Plain pattern matching, no AI | Inside the API | `packages/api/src/symbols.ts` |
-| Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/learning/` (`mastery.ts`, `recommendations.ts`) |
+| Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/learning/` (`mastery.ts`, `recommendations.ts`, `sessions.ts`) |
 | Study modes | Plain code over the course plan; the AI only reads syllabi and rubrics | Inside the API | `packages/api/src/learning/` (`scheduling.ts`, `course-plan.ts`), `course-docs.ts` |
 | Engagement (readiness, feedback, reminders) | Plain code over mastery and attempt history, no AI | Inside the API; calendar file made in the browser | `packages/api/src/learning/` (`engagement.ts`, `history.ts`) |
 | Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/features/practice/outline-stage.tsx` |
@@ -96,7 +96,8 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
 | `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4) and returns the finished attempt (as `GET /attempts/:id`) |
-| `GET /courses/:id/progress` | Everything the Study tab shows: the study mode and plan, mastery, phase and next review date for every skill in a course (the skill map), what to practice next, each with its reason, the exam readiness estimate and when reviews come due (`?today=YYYY-MM-DD`, the browser's date) |
+| `GET /courses/:id/home` | Everything the Home page shows: the one main action for where the student is, a study session for 10, 25 and 45 minutes, the unfinished question, and readiness, mastered and due counts (`?today=YYYY-MM-DD&dayStart=…`, the browser's date and local midnight) |
+| `GET /courses/:id/progress` | Everything the Progress page shows: the study mode and plan, mastery, phase and next review date for every skill in a course (the skill map), what to practice next, each with its reason, the exam readiness estimate and when reviews come due (`?today=YYYY-MM-DD`, the browser's date) |
 | `POST /skills/:id/practice` | Drills one skill: the bank's smallest question using it that wasn't practiced today, else a short problem the AI writes |
 
 Uploads are capped at 4 MB because Lambda limits request size. Larger files will need direct-to-S3 uploads later.
@@ -117,7 +118,7 @@ Splitting again replaces the drafts but keeps reviewed questions and AI-written 
 
 A student practices a reviewed question from the bank. Each try is an **attempt**, and it moves through five stages. Everything the student does at a stage, and the feedback they get, is saved as a **stage response**.
 
-Before stage 1, a quick **unit step** asks which units of the course the question uses, including earlier units it builds on. The student checks off units from the course's list (every unit its skills use, foundations first), and code checks the pick against the units of the skills on the question's real steps, no AI. There's one try: the feedback names the right units at once, then the student moves on. The question's units stay hidden until then, since they are the answer: once answered, they appear as small tags under the question (or, for a question with no unit step, its topic). The Study tab's next-up list never names a question's topic, or a new question's skills, for the same reason; a question being picked up shows its units as the same tags once its unit step is answered. The step is skipped for smaller problems and skill drills (the skill is already named), for questions whose skills have no unit, and in a course with only one unit. It isn't mastery evidence. The attempt's `unit_pending` flag holds the student at this step until they answer; attempts from before the step existed have it off.
+Before stage 1, a quick **unit step** asks which units of the course the question uses, including earlier units it builds on. The student checks off units from the course's list (every unit its skills use, foundations first), and code checks the pick against the units of the skills on the question's real steps, no AI. There's one try: the feedback names the right units at once, then the student moves on. The question's units stay hidden until then, since they are the answer: once answered, they appear as small tags under the question (or, for a question with no unit step, its topic). The Progress page's next-up list never names a question's topic, or a new question's skills, for the same reason; a question being picked up shows its units as the same tags once its unit step is answered. The step is skipped for smaller problems and skill drills (the skill is already named), for questions whose skills have no unit, and in a course with only one unit. It isn't mastery evidence. The attempt's `unit_pending` flag holds the student at this step until they answer; attempts from before the step existed have it off.
 
 1. **Unpack.** The student types the goal and the givens. The AI checks that the goal is right and nothing given is missing. Both notes stay in the margin notes from then on. Under them is an optional, closed-by-default **Define symbols** section: code (`src/symbols.ts`, no AI) finds standard notation in the question's LaTeX or Unicode, such as ∀, ∈, ⊆, ℘ or Σ. The student writes what each one means, then sees the reference meaning and marks whether theirs matched. Their words go into the margin notes. A symbol they marked right in their last two attempts that had it, the latest within 30 days, isn't asked again; it comes back after that as a review. Self-marks aren't mastery evidence.
 2. **Outline.** The real outline lines are shuffled into a bank. Decoys fade in: the first time a student orders a question's outline, the bank holds only the real steps; once they've seen the right order on an earlier attempt (put it together or revealed it), new attempts mix in the decoys. The attempt stores this in `with_decoys`, so its bank never changes midway. The student taps lines into their outline and drags them into order. Code checks the order, no AI: the first wrong try says how many lines are in place, the second marks which ones, the third also marks lines that don't belong. The student can choose to see the outline instead, which is recorded.
@@ -125,7 +126,7 @@ Before stage 1, a quick **unit step** asks which units of the course the questio
 4. **Solve.** One outline step on screen at a time, with buttons to move between them (unsent work is kept). The student sends each step's work, typed or as a photo of handwriting, and the AI checks that step.
 5. **Check.** The student writes the final answer and how it meets the goal. DFA, NFA and regex answers are checked exactly by code, which reports the shortest string the answer gets wrong. Other answers are checked by the AI. The student then rates their confidence and finishes.
 
-**The screen while solving** shows only the question, one back button, the current stage (with a small link back to the one before) and the margin notes. The app header, course picker and tabs are hidden until the student leaves. The margin notes collect what the student has settled so far, in order: the goal, givens, the student's symbol definitions, outline, the latest set-up work and each step's latest work with its verdict. They sit beside the work on wide screens and fold into a tap-to-open panel above it on phones.
+**The screen while solving** shows only the question, one back button, the current stage (with a small link back to the one before) and the margin notes. The app header, with its pages and course picker, is hidden until the student leaves. The margin notes collect what the student has settled so far, in order: the goal, givens, the student's symbol definitions, outline, the latest set-up work and each step's latest work with its verdict. They sit beside the work on wide screens and fold into a tap-to-open panel above it on phones.
 
 **Hints:** up to three per stage or step, each more direct (a guiding question, then the idea it relies on, then the move in words), never the work itself.
 
@@ -147,11 +148,29 @@ Every skill's mastery and review date are computed from the student's history, n
 
 **Next up** (the `next` part of `GET /courses/:id/progress`) picks, in order: an unfinished question; up to 3 reviews, each the question covering the most due skills (one question reviews several), skipping questions practiced in the last day; up to 3 weak skills, lowest layer first, each traced down to a weaker prerequisite that's also being learned, or to a quick check of a prerequisite never practiced; then up to 3 questions not tried yet, foundations first. A weak skill is drilled with the bank's question that uses it with the fewest steps, or a short problem the AI writes when every such question was practiced today.
 
-**The skill map** (`GET /courses/:id/progress`, the Study tab) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due, a warning when the student felt sure but got a step wrong, and a sparkle when it was repaired this week. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
+**The skill map** (`GET /courses/:id/progress`, the Progress page) shows the course as blocks, one per unit (such as Logic or Regular languages), each filled with small tiles for its skills, so cracks show while zoomed out. Tapping a unit zooms into it, with its skills as full blocks, foundations first. A skill is dashed if not practiced, cracked amber while learning, green once mastered and solid green once lasting, with a clock when a review is due, a warning when the student felt sure but got a step wrong, and a sparkle when it was repaired this week. Tapping a skill shows its details, and the skills it builds on link to their own units. Units come from `skills.unit`: set in the starter graph, chosen by the AI for skills it adds (reusing the course's units), and editable on the Skills tab.
+
+## Home
+
+The app has three pages, with a course picker beside them: **Home**, **Courses** (the course's files, question bank, plan and skills) and **Progress** (study mode, readiness, next up and the skill map). Home shows one main action, chosen by plain code (`homeState` in `learning/sessions.ts`), the first that applies:
+
+| Where the student is | Main action |
+| --- | --- |
+| No course | Add a course |
+| Nothing to practice in the bank yet | Upload an exam, split it, or review the extracted questions |
+| Exam today or tomorrow | Start a final review |
+| Unfinished question, worked on in the last 3 days | Continue it |
+| Nothing left to practice, or a question finished today and no review that can be done | Caught up, with "Keep studying anyway" |
+| Study mode leaves out everything in the bank | Open the plan |
+| Otherwise | Start a study session |
+
+An older unfinished question stays as a "Pick up where you left off" row. It's named by its exam and question number, never its topic, which would give away the unit step.
+
+**A study session** is a short list of questions that fits the time picked (10, 25 or 45 minutes). It uses the same picks as next up: due reviews and weak skills take turns, then questions not tried yet. Time per question is its number of steps times the student's own pace (the median minutes per step of recent questions finished within 90 minutes, or 2.5 until there are three). If nothing fits, the session is the shortest question, and Home says how long it is. A final review covers only what the exam does, ranked by exam share, and leaves out untried questions unless there's nothing else. The list is held in the browser while the student works, so finishing one question offers the next; leaving loses the list, and Home plans a new one.
 
 ## Study modes
 
-Each course is studied in one of two modes, switched on the Study tab. Both build "next up" from the same bank with the same steps (unfinished, reviews, weak skills, new questions); the mode decides what's in scope and how it's ranked. The course plan behind them is on the Plan tab.
+Each course is studied in one of two modes, switched on the Progress page. Both build "next up" from the same bank with the same steps (unfinished, reviews, weak skills, new questions); the mode decides what's in scope and how it's ranked. The course plan behind them is on the Plan tab.
 
 **Study along** (the default) follows the class. Once the course has syllabus weeks with dates, it only practices skills from weeks that have started, and questions that use a later skill wait. New questions from the newest week come first. Without a syllabus everything is open, so the syllabus is optional.
 
@@ -167,13 +186,13 @@ Each course is studied in one of two modes, switched on the Study tab. Both buil
 
 Everything here is plain code over the student's own mastery and history (`learning/engagement.ts`), computed when asked, with no points for activity, no streaks and nothing ranked against other students.
 
-**Exam readiness** (the Study tab, both modes) is the expected share of the next exam's points: each skill's share of the exam times the chance the student gets it right today. That chance is the knowledge tracing estimate, and for a mastered skill it's multiplied by the FSRS forgetting curve, so the number slips a little between reviews and comes back when they're done. Shares come from the same sources as cram mode (rubric, then past exams, then practice exams), over the weeks the next exam covers. Without an exam date it covers the whole course; without weights every skill a bank question uses counts the same. The card shows the change from a week ago, each unit's readiness, and the three skills with the most points still to win.
+**Exam readiness** (the Progress page, both modes) is the expected share of the next exam's points: each skill's share of the exam times the chance the student gets it right today. That chance is the knowledge tracing estimate, and for a mastered skill it's multiplied by the FSRS forgetting curve, so the number slips a little between reviews and comes back when they're done. Shares come from the same sources as cram mode (rubric, then past exams, then practice exams), over the weeks the next exam covers. Without an exam date it covers the whole course; without weights every skill a bank question uses counts the same. The card shows the change from a week ago, each unit's readiness, and the three skills with the most points still to win.
 
 **Crack repaired.** When a finished question takes a skill from learning to mastered, its summary shows a card with the climb, the checked steps it took and the first review date. The skill map marks skills repaired in the last 7 days.
 
 **Feedback notes.** A finished question gets up to four specific sentences comparing it only with the student's own earlier work: better than last time on the same question, a first or longest clean solve, runs of different questions with a skill's steps all right, outlines right on the first try, coming back from a smaller problem, confidence against results, and the step where it broke. Earlier attempts that went worse are never brought up. The summary also shows how the question moved the readiness estimate.
 
-**Review reminders.** The Study tab says how many reviews are ready and when the next ones come, with no penalty wording. "Add to my calendar" makes a one-day `.ics` event in the browser, which the student saves themselves; nothing is sent anywhere.
+**Review reminders.** The Progress page says how many reviews are ready and when the next ones come, with no penalty wording. "Add to my calendar" makes a one-day `.ics` event in the browser, which the student saves themselves; nothing is sent anywhere.
 
 ## Data model
 

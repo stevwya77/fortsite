@@ -53,7 +53,7 @@ export type CoursePlan = {
   weights: { source: WeightSource; shares: { skillId: string; share: number }[] } | null
 }
 
-/** The study mode's summary on the Study tab. */
+/** The study mode's summary on the Progress page. */
 export type PlanSummary = {
   mode: StudyMode
   today: string
@@ -283,6 +283,42 @@ export type NextItem = {
   units: string[]
   reason: string
   attemptId: string | null
+}
+
+export type HomeState =
+  | 'upload'
+  | 'split'
+  | 'splitting'
+  | 'check_questions'
+  | 'held_back'
+  | 'resume'
+  | 'final_review'
+  | 'session'
+  | 'caught_up'
+
+/** The skill a session drills first, with the student's first tries at it so far. */
+export type SessionFocus = { name: string; evidence: number; correct: number }
+
+export type StudySession = {
+  /** The length the student picks, and about how long these questions take them. */
+  minutes: number
+  estimate: number
+  items: { kind: 'review' | 'learn' | 'new'; questionId: string | null; skillId: string | null }[]
+  reviews: number
+  focus: SessionFocus | null
+}
+
+/** Everything the Home page shows. */
+export type HomeView = {
+  state: HomeState
+  exam: { name: string; daysLeft: number } | null
+  /** One per length on offer. Empty when there's nothing to practice. */
+  sessions: StudySession[]
+  /** The unfinished question. Never names its topic: that would answer its unit step. */
+  resume: { attemptId: string; label: string; document: string; stage: Stage } | null
+  toCheck: { documentId: string; title: string; questions: number } | null
+  progress: { readiness: number | null; mastered: number; skills: number; due: number }
+  nextReviewAt: string | null
 }
 
 export type NextUp = {

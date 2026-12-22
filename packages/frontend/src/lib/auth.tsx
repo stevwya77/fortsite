@@ -97,6 +97,13 @@ export const UserButton = devAuth
     }
   : clerk.UserButton
 
+/** The student's first name for a greeting, if their sign-in has one. Never sent to the API. */
+export const useFirstName: () => string | null = devAuth
+  ? () => null
+  : function useClerkFirstName() {
+      return clerk.useUser().user?.firstName ?? null
+    }
+
 /** Returns a function that gets the current sign-in token for the API. */
 export const useGetToken: () => () => Promise<string | null> = devAuth
   ? function useDevToken() {

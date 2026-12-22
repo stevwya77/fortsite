@@ -5,25 +5,26 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* Warm off-white page, white cards, one accent (deep teal). */
 :root {
-  --background: oklch(1 0 0);
-  --border: oklch(0.922 0 0);
-  --accent: oklch(0.97 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.145 0 0);
-  --primary: oklch(0.205 0 0);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.97 0 0);
-  --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.97 0 0);
-  --muted-foreground: oklch(0.556 0 0);
-  --accent-foreground: oklch(0.205 0 0);
+  --background: #fafaf8;
+  --border: #e5e7eb;
+  --accent: #f1f1ed;
+  --foreground: #202124;
+  --card: #ffffff;
+  --card-foreground: #202124;
+  --popover: #ffffff;
+  --popover-foreground: #202124;
+  --primary: #176b5b;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f1ed;
+  --secondary-foreground: #202124;
+  --muted: #f1f1ed;
+  --muted-foreground: #606875;
+  --accent-foreground: #202124;
   --destructive: oklch(0.577 0.245 27.325);
-  --input: oklch(0.922 0 0);
-  --ring: oklch(0.708 0 0);
+  --input: #d5d8de;
+  --ring: #176b5b;
   --chart-1: oklch(0.87 0 0);
   --chart-2: oklch(0.556 0 0);
   --chart-3: oklch(0.439 0 0);

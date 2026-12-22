@@ -2,6 +2,13 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-22: Home shows one action, and everything else has its own page
+**Options:** a dashboard of cards; the Study tab as it was, with next up, readiness and the map on one page; one recommended action with a choice of time.
+**Why:** Steph wants a student to open the site and be studying within five seconds. So Home has one filled button that fits where the student is (upload, review questions, continue, study, final review), or says they're caught up, and only three numbers. The Study tab became the Progress page, and files, bank, plan and skills moved under Courses. Steph's design was adjusted where it met earlier decisions: an unfinished question shows its exam and number, not its topic (the topic answers the unit step); the sentence about a skill counts first tries, since the app doesn't track kinds of mistakes; and lines state facts instead of cheering or urging. The greeting uses the first name from sign-in, in the browser only, so the database still holds no names. The new colors (warm off-white, white cards, one deep teal) apply to the whole app.
+
+### 2026-12-22: Sessions are sized by the student's own pace, and a day can be finished
+**Why:** "25 minutes" only helps if it's roughly true. A full question takes a while, so a short session is often one question, and Home says so rather than promise more. Reviews and weak skills alternate so a session mixes both. Weak skills and new questions could fill any day, so the day counts as done once a question was finished and no review can be done; more practice stays one click away. An unfinished question leads for 3 days, then steps back, so one abandoned question doesn't block the page.
+
 ### 2026-12-22: Big files split by job, with calculations apart from queries
 **Why:** A code review Steph brought in found that changing one feature meant reading files of 500 to 1,200 lines that mixed routes, grading, queries and calculations. The API now has a file per resource (`routes/`), a folder for the solving flow (`practice/`) and one for mastery and planning (`learning/`), where the calculations are plain functions and separate files load their inputs. The practice screen has a file per stage. The stack, database schema, API responses and screens stayed the same. The review also suggested an `ai/` folder and a folder per feature for the other screens; those files are already one job each, so moving them would only change import paths.
 

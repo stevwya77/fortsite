@@ -40,7 +40,7 @@ export function ReadinessCard({
   const exam = plan?.exam
   const change = weekChange(readiness)
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4">
+    <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
         <div>
           <h2 className="font-heading text-lg font-semibold">

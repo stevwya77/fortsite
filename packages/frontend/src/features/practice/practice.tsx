@@ -11,7 +11,7 @@ import { OutlineStage } from './outline-stage'
 import { PinnedNotes } from './pinned-notes'
 import { SolveStage } from './solve-stage'
 import { STAGES } from './stages'
-import { Summary } from './summary'
+import { Summary, type SessionRun } from './summary'
 import { UnitStage } from './unit-stage'
 import { UnpackStage } from './unpack-stage'
 import { WorkPanel } from './work-panel'
@@ -26,9 +26,12 @@ export function Practice({
   onOpen,
   onExit,
   backLabel = 'Back to the bank',
+  session,
 }: {
   attemptId: string
   backLabel?: string
+  /** Set while working through a study session. */
+  session?: SessionRun
   /** Opens another attempt: a smaller problem, or back to the parent. */
   onOpen: (attemptId: string) => void
   onExit: () => void
@@ -93,7 +96,7 @@ export function Practice({
         )}
       </div>
 
-      <article className="flex flex-col gap-2 rounded-lg border p-4">
+      <article className="flex flex-col gap-2 rounded-xl border bg-card p-4">
         <p className="text-xs text-muted-foreground">
           {context && `${context} · `}
           Question {question.label}
@@ -121,7 +124,7 @@ export function Practice({
       <div className="grid gap-5 md:grid-cols-[1fr_16rem]">
         <div className="flex min-w-0 flex-col gap-4">
           {finished ? (
-            <Summary view={view} onOpen={onOpen} onExit={onExit} backLabel={backLabel} />
+            <Summary view={view} onOpen={onOpen} onExit={onExit} backLabel={backLabel} session={session} />
           ) : (
             <>
               <div className="flex flex-col gap-1">

@@ -46,7 +46,7 @@ export function SolveStage({
         const responses = view.responses.filter((r) => r.stage === 'solve' && r.step === i)
         const struggling = responses.filter((r) => r.kind === 'submit' && r.verdict === 'incorrect').length >= 2
         return (
-          <article key={i} className={`flex flex-col gap-3 rounded-lg border p-3 ${i === current ? '' : 'hidden'}`}>
+          <article key={i} className={`flex flex-col gap-3 rounded-xl border bg-card p-3 ${i === current ? '' : 'hidden'}`}>
             <header className="flex items-start gap-2">
               <VerdictIcon verdict={verdictOf(i)} />
               <div className="min-w-0 flex-1">

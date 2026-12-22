@@ -19,6 +19,10 @@ export type Candidate = {
   openAttemptId: string | null;
   /** Whether that attempt still has its unit step to answer. */
   openUnitPending?: boolean;
+  /** When that attempt was last worked on. */
+  openUpdatedAt?: Date | null;
+  /** When the student last finished this question (not counting smaller problems). */
+  lastFinishedAt?: Date | null;
 };
 
 const recent = (c: Candidate, now: Date) => c.lastAttemptAt !== null && now.getTime() - c.lastAttemptAt.getTime() < RECENT_MS;

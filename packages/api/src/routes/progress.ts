@@ -1,40 +1,32 @@
 import type { Hono } from "hono";
 import type { Db } from "../db";
 import type { CurrentUser, Env } from "../http";
-import { studyPlan } from "../learning/course-plan";
 import { reviewReminder } from "../learning/engagement";
-import { courseReadiness, loadProgress, practiceCandidates } from "../learning/history";
+import { courseReadiness, loadCourseStudy } from "../learning/history";
 import { DAY_MS, isDue, MASTERED, reviewDate } from "../learning/mastery";
 import { planNext } from "../learning/recommendations";
-import { studentToday } from "../learning/scheduling";
-import { courseSkills, ownedCourse } from "../queries";
+import { ownedCourse } from "../queries";
 
-// The Study tab: per-skill mastery for the skill map, and the "next up" list.
+// The Progress page: per-skill mastery for the skill map, and the "next up" list.
 
 type Deps = { db: Db; currentUser: CurrentUser };
 
 export function progressRoutes(app: Hono<Env>, { db, currentUser }: Deps) {
-  // Everything the Study tab shows, in one request: mastery for every skill in
+  // Everything the Progress page shows, in one request: mastery for every skill in
   // the course (the skill map), the course's study mode and plan, and what to
   // practice next with the reason for each. `today` is the browser's local date.
   app.get("/courses/:id/progress", async (c) => {
     const user = await currentUser(c.get("authUserId"));
     const course = await ownedCourse(db, user.id, c.req.param("id"));
     if (!course) return c.json({ error: "Not found" }, 404);
-    const [skillList, candidates] = await Promise.all([
-      courseSkills(db, course.id),
-      practiceCandidates(db, user.id, course.id),
-    ]);
     const now = new Date();
-    const [progress, plan] = await Promise.all([
-      loadProgress(db, user.id, skillList.map((s) => s.id)),
-      studyPlan(db, user.id, course, skillList, studentToday(c.req.query("today"), now)),
-    ]);
-    const exam = plan.exam ? new Date(`${plan.exam.date}T00:00:00Z`) : null;
-    const inPlan = (id: string) => !plan.allowed || plan.allowed.has(id);
-    const sessionCandidates = candidates.filter((q) => q.skillIds.every(inPlan));
-
-    const scoped = [...progress.values()].filter((p) => inPlan(p.skillId));
+    const { skillList, candidates, progress, plan, exam, inPlan, scoped, sessionCandidates } = await loadCourseStudy(
+      db,
+      user.id,
+      course,
+      c.req.query("today"),
+      now,
+    );
     const readinessEstimate = await courseReadiness(db, user.id, skillList, candidates, plan, progress, now);
     const weekAgo = now.getTime() - 7 * DAY_MS;
 

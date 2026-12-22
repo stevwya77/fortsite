@@ -135,7 +135,7 @@ function QuestionCard({
 
   return (
     <article
-      className={`flex flex-col gap-3 rounded-lg border p-4 ${question.status === 'reviewed' ? 'border-foreground/30' : ''}`}
+      className={`flex flex-col gap-3 rounded-xl border bg-card p-4 ${question.status === 'reviewed' ? 'border-foreground/30' : ''}`}
     >
       <header className="flex items-start justify-between gap-3">
         <div>
@@ -259,7 +259,7 @@ function SkillChips({ ids, name }: { ids: string[]; name: (id: string) => string
   return (
     <div className="mt-1 flex flex-wrap gap-1">
       {ids.map((id) => (
-        <span key={id} className="rounded-full border bg-background px-2 py-0.5 text-xs">
+        <span key={id} className="rounded-full border bg-card px-2 py-0.5 text-xs">
           {name(id)}
         </span>
       ))}
@@ -416,7 +416,7 @@ function QuestionEditor({
                     </button>
                   ))}
                   <select
-                    className="h-6 rounded-md border border-input bg-background px-1 text-xs"
+                    className="h-6 rounded-md border border-input bg-card px-1 text-xs"
                     value=""
                     onChange={(e) => addSkillTo(i, e.target.value)}
                     disabled={!courseId}
