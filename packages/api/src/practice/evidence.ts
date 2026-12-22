@@ -1,8 +1,8 @@
 import { eq, inArray } from "drizzle-orm";
 import { schema, type Db } from "../db";
-import { highlights } from "../engagement";
-import { isMastered } from "../mastery";
-import { attemptRecords, loadProgress, readinessChange } from "../progress";
+import { highlights } from "../learning/engagement";
+import { isMastered } from "../learning/mastery";
+import { attemptRecords, loadProgress, readinessChange } from "../learning/history";
 import type { Attempt, Detail } from "./attempts";
 
 // Mastery evidence from an attempt, and what a finished attempt changed.

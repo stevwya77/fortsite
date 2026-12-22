@@ -16,8 +16,8 @@ import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
 import * as schema from "./db/schema";
 import { DEV_STUDENT } from "./dev-auth";
-import { DAY_MS, type Outcome } from "./mastery";
-import { isoDay } from "./plan";
+import { DAY_MS, type Outcome } from "./learning/mastery";
+import { isoDay } from "./learning/scheduling";
 import { insertSteps } from "./queries";
 import { createLocalStorage, type FileStorage } from "./storage";
 

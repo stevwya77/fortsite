@@ -7,7 +7,7 @@ import { courseSkills, ownedCourse, publicCourse } from "../queries";
 import { STARTER_GRAPHS } from "../starter-skills";
 
 // Courses. A course and its skill graph belong to one student. The study mode
-// and course plan are in plan.ts.
+// and course plan are in routes/plan.ts.
 
 const { courses, skills, skillPrerequisites } = schema;
 

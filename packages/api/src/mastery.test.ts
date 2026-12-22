@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Rating } from "ts-fsrs";
-import { bktUpdate, BKT, computeProgress, isDue, MASTERED, reviewGrade, type Evidence, type FinishedAttempt } from "./mastery";
-import { planNext, RECENT_MS, type Candidate, type SkillInfo } from "./progress";
+import { bktUpdate, BKT, computeProgress, isDue, MASTERED, reviewGrade, type Evidence, type FinishedAttempt } from "./learning/mastery";
+import { planNext, RECENT_MS, type Candidate, type SkillInfo } from "./learning/recommendations";
 
 const DAY = 24 * 60 * 60 * 1000;
 const t0 = new Date("2027-01-04T12:00:00Z");

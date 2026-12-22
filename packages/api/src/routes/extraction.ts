@@ -5,7 +5,7 @@ import { CourseDocError } from "../course-docs";
 import { schema, type Db } from "../db";
 import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam, type QuestionExtractor } from "../extract";
 import { describeError, type CurrentUser, type Env } from "../http";
-import { saveRubric, saveSyllabus } from "../plan";
+import { saveRubric, saveSyllabus } from "../learning/course-plan";
 import { deletePhotos, photoKeys } from "../practice/photos";
 import {
   courseSkills,
@@ -83,7 +83,7 @@ export function extractionRoutes(app: Hono<Env>, { db, storage, extractor, curre
       const bytes = await storage.get(doc.fileKey);
       if (doc.kind === "syllabus" || doc.kind === "rubric") {
         // A syllabus or rubric isn't split into questions: the AI reads the
-        // course's weeks and exams, or the exam's points per skill (plan.ts).
+        // course's weeks and exams, or the exam's points per skill (learning/course-plan.ts).
         const input = {
           file: { bytes, contentType: doc.contentType },
           courseName: course.name,

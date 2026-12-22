@@ -1,5 +1,5 @@
 import { checkAnswer, describeCheck, type AnswerKind } from "../automata";
-import { nameList } from "../engagement";
+import { nameList } from "../learning/engagement";
 import { TutorError, type Feedback, type Tutor } from "../tutor";
 
 // Grading each stage. Units, outlines and automata are checked exactly by

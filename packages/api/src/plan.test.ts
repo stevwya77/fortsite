@@ -5,8 +5,8 @@ import { CourseDocError } from "./course-docs";
 import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
 import type { ExtractedExam } from "./extract";
-import { isDue, reviewDate, type SkillProgress } from "./mastery";
-import { daysBetween, isIsoDate, studentToday, weekOfSkills } from "./plan";
+import { isDue, reviewDate, type SkillProgress } from "./learning/mastery";
+import { daysBetween, isIsoDate, studentToday, weekOfSkills } from "./learning/scheduling";
 import { body, fakeExtractor, pdf, setup } from "./test-helpers";
 
 // Study modes (milestone 5): reading a syllabus and a rubric, the course plan
