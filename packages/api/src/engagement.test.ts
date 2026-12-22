@@ -2,9 +2,9 @@ import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
 import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
-import { examShares, highlights, readiness, reviewReminder, type AttemptRecord } from "./engagement";
+import { examShares, highlights, readiness, reviewReminder, type AttemptRecord } from "./learning/engagement";
 import type { ExtractedExam } from "./extract";
-import { chanceRight, computeProgress, recall, type Evidence, type SkillProgress } from "./mastery";
+import { chanceRight, computeProgress, recall, type Evidence, type SkillProgress } from "./learning/mastery";
 import { body, fakeExtractor, fakeTutor, pdf, setup } from "./test-helpers";
 
 // Milestone 6: exam readiness, "crack repaired" moments, specific feedback and

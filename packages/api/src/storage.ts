@@ -23,6 +23,9 @@ export type FileStorage = {
   deletePrefix(prefix: string): Promise<void>;
 };
 
+/** The folder that holds all of one student's files. */
+export const userPrefix = (userId: string) => `users/${userId}/`;
+
 export function createS3Storage(bucketName: string): FileStorage {
   const s3 = new S3Client({});
 

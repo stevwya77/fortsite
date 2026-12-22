@@ -17,7 +17,7 @@ import {
 // Milestone 1: users and documents. Milestone 2: the question bank (courses,
 // skills, questions, steps). Milestone 3: practice attempts and what the
 // student did at each stage. Milestone 4: skill evidence, from which mastery
-// and the review schedule are computed (src/mastery.ts). Milestone 5: study
+// and the review schedule are computed (src/learning/mastery.ts). Milestone 5: study
 // modes, with the syllabus's weeks, exam dates and rubric weights.
 // For now every course belongs to one student and is private to them.
 

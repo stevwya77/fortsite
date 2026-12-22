@@ -1,4 +1,4 @@
-import { DAY_MS } from "./mastery";
+import { DAY_MS } from "./learning/mastery";
 
 /**
  * Notation symbols, found in a question's text by plain pattern matching (no

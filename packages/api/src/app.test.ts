@@ -1,8 +1,8 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
-import { MAX_UPLOAD_BYTES } from "./app";
 import type { Db } from "./db";
 import { createLocalDb } from "./db/local";
+import { MAX_UPLOAD_BYTES } from "./routes/documents";
 import { body, pdf, setup } from "./test-helpers";
 
 // One embedded database for the file, emptied before each test.

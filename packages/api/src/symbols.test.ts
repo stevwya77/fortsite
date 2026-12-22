@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { DAY_MS } from "./mastery";
+import { DAY_MS } from "./learning/mastery";
 import { findSymbols, knowsSymbol } from "./symbols";
 
 const keys = (text: string) => findSymbols(text).map((s) => s.key);
