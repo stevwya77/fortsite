@@ -770,3 +770,38 @@ describe("when saving fails partway", () => {
     expect(after.attempt).toMatchObject({ unitPending: true, outlineDone: false, outlineRevealed: false });
   });
 });
+
+describe("which attempts can be worked on", () => {
+  // Every route that changes an attempt.
+  const routes: [path: string, input?: unknown][] = [
+    ["unit", { units: [] }],
+    ["unpack", { goal: "g", givens: "g" }],
+    ["symbols", { symbol: "forall", text: "for all" }],
+    ["symbols/forall/mark", { matched: true }],
+    ["stage", { stage: "unpack" }],
+    ["outline", { stepIds: ["x"] }],
+    ["outline/reveal"],
+    ["work"],
+    ["hint", { stage: "unpack" }],
+    ["smaller", { step: 0 }],
+    ["finish", { confidence: 3 }],
+  ];
+
+  test("only the student's own, unfinished ones, on every route", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const id = view.attempt.id;
+    const statuses = async (token: string, attemptId: string) =>
+      Promise.all(routes.map(async ([path, input]) => (await ctx.send(token, "POST", `/attempts/${attemptId}/${path}`, input)).status));
+
+    expect(await statuses("token-sam", id)).toEqual(routes.map(() => 404));
+    expect(await statuses("token-alex", "not-an-id")).toEqual(routes.map(() => 404));
+
+    await db.update(schema.attempts).set({ stage: "done", finishedAt: new Date() });
+    expect(await statuses("token-alex", id)).toEqual(routes.map(() => 409));
+    // A finished attempt can still be read and deleted.
+    expect((await ctx.send("token-alex", "GET", `/attempts/${id}`)).status).toBe(200);
+    expect((await ctx.send("token-alex", "DELETE", `/attempts/${id}`)).status).toBe(200);
+  });
+});

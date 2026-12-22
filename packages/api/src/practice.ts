@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, isNull, notInArray, sql, type SQL } from "drizzle-orm";
 import type { Hono } from "hono";
+import { createMiddleware } from "hono/factory";
 import { z } from "zod";
 import { checkAnswer, describeCheck, type AnswerKind } from "./automata";
 import { schema, type Db } from "./db";
@@ -98,6 +99,9 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     };
   }
   type Detail = NonNullable<Awaited<ReturnType<typeof questionDetail>>>;
+  type PracticeEnv = {
+    Variables: Env["Variables"] & { practice: { user: schema.User; attempt: Attempt; detail: Detail } };
+  };
 
   /** A question's detail as one attempt sees it: without decoys if the attempt leaves them out. */
   async function attemptDetail(attempt: Attempt) {
@@ -499,22 +503,28 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     return c.json({ deleted: true });
   });
 
-  /** Loads an attempt that can still be worked on, with its question. */
-  async function workable(authUserId: string, id: string) {
-    const found = await ownedAttempt(authUserId, id);
-    if (!found) return { error: "Not found", status: 404 as const };
-    if (found.attempt.finishedAt) return { error: "This attempt is finished. Start a new one to practice again.", status: 409 as const };
+  /**
+   * For every route that works on an attempt: lets the request through only if
+   * the signed-in student owns the attempt and it isn't finished, and hands the
+   * route the student, the attempt and its question as `c.get("practice")`.
+   */
+  const requireOpenAttempt = createMiddleware<PracticeEnv>(async (c, next) => {
+    const found = await ownedAttempt(c.get("authUserId"), c.req.param("id")!);
+    if (!found) return c.json({ error: "Not found" }, 404);
+    if (found.attempt.finishedAt) {
+      return c.json({ error: "This attempt is finished. Start a new one to practice again." }, 409);
+    }
     const detail = await attemptDetail(found.attempt);
-    if (!detail) return { error: "Not found", status: 404 as const };
-    return { ...found, detail };
-  }
+    if (!detail) return c.json({ error: "Not found" }, 404);
+    c.set("practice", { ...found, detail });
+    await next();
+  });
 
   // The unit step: which units of the course the question uses. Checked
   // exactly against the units of the skills its steps use, no AI. One try,
   // then the answer is shown, so it stays a quick warm-up rather than a gate.
-  app.post("/attempts/:id/unit", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/unit", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     if (!w.attempt.unitPending) return c.json({ error: "The unit step is already done." }, 409);
     const input = await readJson(c, z.object({ units: z.array(z.string().max(200)).max(50) }));
     if (!input.ok) return input.response;
@@ -548,9 +558,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   });
 
   // Stage 1: the goal and the givens, in the student's own words.
-  app.post("/attempts/:id/unpack", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/unpack", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     const input = await readJson(c, z.object({ goal: z.string().trim().min(1).max(4000), givens: z.string().trim().min(1).max(4000) }));
     if (!input.ok) return input.response;
     const { goal, givens } = input.data;
@@ -572,9 +581,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
 
   // The optional part of unpack: define a notation symbol from the question in
   // your own words. Writing it again replaces the earlier words and clears the mark.
-  app.post("/attempts/:id/symbols", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/symbols", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     const input = await readJson(c, z.object({ symbol: z.string().max(40), text: z.string().trim().min(1).max(2000) }));
     if (!input.ok) return input.response;
     const { symbol, text } = input.data;
@@ -592,9 +600,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   });
 
   // After seeing the reference meaning: did your definition match it?
-  app.post("/attempts/:id/symbols/:symbol/mark", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/symbols/:symbol/mark", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     const input = await readJson(c, z.object({ matched: z.boolean() }));
     if (!input.ok) return input.response;
     const [row] = await db
@@ -609,9 +616,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   // Moves between stages. Going back is always allowed; going forward needs
   // the unit step answered, the notes from stage 1, and the outline before
   // setting up or solving.
-  app.post("/attempts/:id/stage", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/stage", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     const input = await readJson(c, z.object({ stage: z.enum(["unit", "unpack", "outline", "setup", "solve", "check"]) }));
     if (!input.ok) return input.response;
     const { stage } = input.data;
@@ -637,9 +643,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   });
 
   // Stage 2: the student's order for the outline. Checked exactly, no AI.
-  app.post("/attempts/:id/outline", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/outline", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     if (w.attempt.outlineDone) return c.json({ error: "The outline is already done." }, 409);
     const input = await readJson(c, z.object({ stepIds: z.array(z.string()).min(1).max(60) }));
     if (!input.ok) return input.response;
@@ -678,9 +683,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   });
 
   // Stage 2, when stuck: show the outline. Recorded, since it's a big hint.
-  app.post("/attempts/:id/outline/reveal", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/outline/reveal", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     if (!w.attempt.outlineDone) {
       await db.transaction((tx) =>
         saveResponse(
@@ -696,9 +700,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
 
   // Stages 3 to 5: typed work and/or a photo of handwritten work, checked one
   // step at a time. Sent as multipart form data: stage, step, text, photo.
-  app.post("/attempts/:id/work", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/work", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     if (!w.attempt.outlineDone) return c.json({ error: "Put the outline in order first." }, 409);
     if (!(c.req.header("content-type") ?? "").includes("multipart/form-data")) {
       return c.json({ error: "Send the work as multipart/form-data" }, 415);
@@ -778,9 +781,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   });
 
   // A hint for the current stage or step, more direct each time it's asked.
-  app.post("/attempts/:id/hint", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/hint", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     if (!tutor) return c.json({ error: "The AI tutor isn't set up on this server, so hints are off." }, 503);
     const input = await readJson(
       c,
@@ -829,9 +831,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
 
   // Stuck on a step: practice a smaller problem for its skill, then come back.
   // Uses a smaller question from the bank if there is one, else has the AI write one.
-  app.post("/attempts/:id/smaller", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/smaller", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     if (w.attempt.depth >= MAX_DEPTH) {
       return c.json({ error: "You're already two problems deep. Finish this one, then go back up." }, 409);
     }
@@ -973,9 +974,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   }
 
   // Stage 5 done: how sure the student felt, then the attempt is finished.
-  app.post("/attempts/:id/finish", async (c) => {
-    const w = await workable(c.get("authUserId"), c.req.param("id"));
-    if ("error" in w) return c.json({ error: w.error }, w.status);
+  app.post("/attempts/:id/finish", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
     const input = await readJson(c, z.object({ confidence: z.number().int().min(1).max(4) }));
     if (!input.ok) return input.response;
     const [checked] = await db
