@@ -127,7 +127,7 @@ bun run deploy
 bun run db:migrate
 ```
 
-Run `bun run db:migrate` again after any deploy that adds a file to `packages/api/drizzle/`, such as the question bank or solving tables.
+Run `bun run db:migrate` again after any deploy that adds a file to `packages/api/drizzle/`, such as the question bank or solving tables. If the new file adds a column to a table the app already uses, run it just before the deploy instead, so the new code never meets the old table.
 
 The first deploy takes 5 to 10 minutes. It ends by printing `Frontend` (the site), `Api` and `ExamFiles` (the bucket). Open the `Frontend` URL and sign in.
 

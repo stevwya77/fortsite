@@ -95,6 +95,9 @@ Locally, the same API runs with an embedded Postgres (PGlite) and saves files to
 | `POST /attempts/:id/work` | Stages 3 to 5: typed work and/or a photo (`stage`, `step`, `text`, `photo`, as form data), checked |
 | `POST /attempts/:id/hint` | A hint for one stage or step (`stage`, `step`), up to 3 per step |
 | `POST /attempts/:id/smaller` | Starts a smaller problem for one step's skill (`step`) |
+| `POST /attempts/:id/focus` | Focus Mode: opens the lesson on the mistake in one piece of work (`responseId`), or picks it up where it was left |
+| `POST /attempts/:id/focus/:mistake/answer` | Focus Mode: answers the part the student is on (`part`, with `choice` or `text`) and moves the lesson on |
+| `POST /attempts/:id/focus/:mistake/next` | Focus Mode: done reading the explanation |
 | `POST /attempts/:id/finish` | Ends the attempt with a confidence rating (`confidence` 1 to 4) and returns the finished attempt (as `GET /attempts/:id`) |
 | `GET /courses/:id/home` | Everything the Home page shows: the one main action for where the student is, a study session for 10, 25 and 45 minutes, the unfinished question, and readiness, mastered and due counts (`?today=YYYY-MM-DD&dayStart=…`, the browser's date and local midnight) |
 | `GET /courses/:id/progress` | Everything the Progress page shows: the study mode and plan, mastery, phase and next review date for every skill in a course (the skill map), what to practice next, each with its reason, the exam readiness estimate and when reviews come due (`?today=YYYY-MM-DD`, the browser's date) |
@@ -132,7 +135,18 @@ Before stage 1, a quick **unit step** asks which units of the course the questio
 
 **Smaller problems:** on any solve step the student can branch into a smaller problem for that step's skill. The API picks the smallest reviewed question in the bank that uses the skill and has fewer steps, preferring ones not tried yet. If there's none, the AI writes one, saved in the bank as a practice problem. The smaller problem runs through the same five stages as a child attempt, and the original keeps its notes and work. Branching stops two levels deep.
 
-**What the AI gets and never gives:** to check or hint, the AI gets the question, the stored solution, the student's notes and the work (with the photo, if any). It's told to judge the student's work on its own merits, to point at where a problem is without fixing it, and never to repeat the solution. The browser never receives the solution's work: an attempt only carries outline lines, and decoys aren't marked. If the AI fails or isn't set up, the work is still saved, marked "not checked".
+**Focus Mode:** a short lesson on the mistake behind a wrong step, then back to the same step. `src/mistakes.ts` lists 10 common CS103 mistakes, each with a lesson written ahead of time and checked by a person.
+
+1. *Naming the mistake.* When set-up or solve work is checked, the AI also gets the listed mistakes that fit the question's skills. If the work isn't right, it can name one of them in the same answer, or none. The name is saved with the work, so there's no extra AI call. A mistake that isn't on the list gets the usual feedback and no lesson.
+2. *The offer.* Under the feedback, quiet after one miss (it may be a slip) and easier to see after two. While a lesson is on offer, the smaller problem stays in the background; it comes forward if the step still goes wrong after the lesson.
+3. *The lesson.* One screen with one thing on it at a time: a quick question (right skips the explanation), the idea in 50 to 100 words with a second way to explain it, a problem where only the piece that went wrong is left to fill in, and a problem done alone. If that last one isn't right, the student gets the other explanation and one more problem, and then the lesson ends either way.
+4. *Going back.* The question stays loaded underneath, so the student returns to the same step, with their work still in the box, at the same spot on the page. They can leave at any point and pick the lesson up later.
+
+Choices are checked by code. Only the problem done alone goes to the AI, with its reference answer, so a visit takes one AI call, or two if the first one isn't right. Lessons aren't mastery evidence, so they never raise or lower mastery, and nothing in them is scored or timed. There's one lesson per mistake in an attempt; after that the student can look back at it. `bun run check:mistakes` runs 30 made-up answers through the real AI and counts how often it names the right mistake.
+
+Work that wasn't right is also put back in the box whenever a student comes back to it, such as after a smaller problem.
+
+**What the AI gets and never gives:** to check or hint, the AI gets the question, the stored solution, the student's notes and the work (with the photo, if any), and to check set-up or solve work, the list of mistakes that fit the question. It's told to judge the student's work on its own merits, to point at where a problem is without fixing it, and never to repeat the solution. The browser never receives the solution's work: an attempt only carries outline lines, and decoys aren't marked. If the AI fails or isn't set up, the work is still saved, marked "not checked".
 
 ## Mastery and reviews
 
@@ -207,7 +221,8 @@ Everything here is plain code over the student's own mastery and history (`learn
 | `steps` | One line of a question's solution, in order: outline line and full work. Decoy lines are steps marked `is_decoy`. |
 | `step_skills` | Which skills each step uses |
 | `attempts` | One try at a question by one student: stage, whether the unit step is still to answer, goal and givens notes, whether the outline is done (or was shown), confidence, and the parent attempt for a smaller problem |
-| `stage_responses` | What the student did at a stage (typed work, an outline order, a photo, a hint asked for) and the verdict and feedback |
+| `stage_responses` | What the student did at a stage (typed work, an outline order, a photo, a hint asked for) and the verdict and feedback, with the common mistake behind it if the AI named one |
+| `focus_sessions` | A Focus Mode lesson opened in an attempt: the mistake, the work it came from, how far it got, the answers given and how it ended |
 | `symbol_definitions` | A notation symbol a student defined in an attempt's unpack: their words and whether they marked it as matching the meaning |
 | `skill_evidence` | One piece of mastery evidence: a skill, the attempt and solve step, and whether the first checked try was right, half right or wrong |
 | `syllabus_weeks` | One week of a course's syllabus: number, first class day, title, topics |
@@ -241,5 +256,6 @@ Mastery, review dates, the readiness estimate and the feedback notes aren't stor
 Ideas to pick up later, not tied to a milestone yet. Nothing here is started.
 
 - **An interactive set-up stage.** Replace stage 3 (set up) with an interactive breakdown of the outline, now that outlines list every step. This is where more interactivity would go, rather than inside the solve steps.
+- **More of Focus Mode.** A quick check of the same idea a day later, lessons for more mistakes, and going a level deeper when a lesson isn't enough.
 - **Shared question banks.** Opt-in banks shared between students of the same course or school: question text and solution steps only, never anyone's work or results (see [privacy](privacy.md#planned)).
 - **Bigger uploads.** Direct-to-S3 uploads for files over the 4 MB Lambda limit.

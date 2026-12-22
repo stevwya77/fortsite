@@ -11,7 +11,7 @@ import { publicResponse } from "./responses";
 // What the browser gets for an attempt. It must never include the solution's
 // work, the answer key, or which outline lines are decoys.
 
-const { attempts, stageResponses, questions, skills, symbolDefinitions } = schema;
+const { attempts, focusSessions, stageResponses, questions, skills, symbolDefinitions } = schema;
 
 type Deps = { db: Db; storage: FileStorage; tutor: Tutor | null };
 
@@ -20,7 +20,7 @@ export async function attemptView({ db, storage, tutor }: Deps, attempt: Attempt
   const detail = await attemptDetail(db, attempt);
   if (!detail) return null;
   // These don't depend on each other, so they run at the same time.
-  const [responses, children, [focus]] = await Promise.all([
+  const [responses, children, lessons, [focus]] = await Promise.all([
     db
       .select()
       .from(stageResponses)
@@ -32,6 +32,10 @@ export async function attemptView({ db, storage, tutor }: Deps, attempt: Attempt
       .innerJoin(questions, eq(questions.id, attempts.questionId))
       .where(eq(attempts.parentAttemptId, attempt.id))
       .orderBy(asc(attempts.createdAt)),
+    db
+      .select({ mistake: focusSessions.mistake, passed: focusSessions.passed, finishedAt: focusSessions.finishedAt })
+      .from(focusSessions)
+      .where(eq(focusSessions.attemptId, attempt.id)),
     attempt.focusSkillId
       ? db.select({ name: skills.name }).from(skills).where(eq(skills.id, attempt.focusSkillId))
       : Promise.resolve([]),
@@ -102,6 +106,8 @@ export async function attemptView({ db, storage, tutor }: Deps, attempt: Attempt
       parentStep: c.attempt.parentStep,
       finishedAt: c.attempt.finishedAt,
     })),
+    // The Focus Mode lessons opened in this attempt, and how each ended if it's finished.
+    lessons,
     tutorAvailable: tutor !== null,
     // Once finished: how mastery of each skill moved, and when it's next reviewed.
     skillResults: attempt.finishedAt ? await skillResults(db, attempt) : null,

@@ -12,6 +12,7 @@
     "dev:frontend": "bun run --cwd packages/frontend dev",
     "test": "bun run --cwd packages/api test",
     "seed": "bun run --cwd packages/api seed",
+    "check:mistakes": "bun run --cwd packages/api check:mistakes",
     "deploy": "bun run build:api && sst deploy",
     "remove": "sst remove",
     "build:api": "bun run --cwd packages/api build",

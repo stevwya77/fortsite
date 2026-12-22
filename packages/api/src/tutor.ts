@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { AiError, createAi, type AiFailure, type Ask, type Image, type Part } from "./ai";
+import type { AloneProblem, Mistake } from "./mistakes";
 
 /**
  * The AI tutor for the solving flow: it checks a student's work one step at a
@@ -10,8 +11,10 @@ import { AiError, createAi, type AiFailure, type Ask, type Image, type Part } fr
 export type Tutor = {
   /** Checks the stage 1 notes: is the goal what's asked, and are the givens complete? */
   checkUnpack(input: UnpackInput): Promise<Feedback>;
-  /** Checks setup, one solution step, or the final answer. */
+  /** Checks setup, one solution step, or the final answer, and may name the mistake behind a wrong one. */
   checkWork(input: WorkInput): Promise<Feedback>;
+  /** Checks the problem a student does alone at the end of a Focus Mode lesson. */
+  checkAlone(input: AloneInput): Promise<Feedback>;
   /** A hint for where the student is stuck. Level 1 is a nudge; 3 is the most direct. */
   hint(input: HintInput): Promise<string>;
   /** Writes a smaller problem that practices one step's skill. */
@@ -39,7 +42,11 @@ export type WorkInput = QuestionContext & {
   givens: string;
   text: string;
   photo: Image | null;
+  /** Common mistakes that fit this question, for the AI to pick from if the work is wrong. */
+  mistakes?: Pick<Mistake, "key" | "looksLike" | "notThis">[];
 };
+
+export type AloneInput = { problem: AloneProblem; text: string };
 
 export type HintInput = QuestionContext & {
   stage: "unpack" | "outline" | WorkStage;
@@ -60,7 +67,8 @@ export type SmallerInput = {
 };
 
 export type Verdict = "correct" | "partly" | "incorrect" | "unreadable";
-export type Feedback = { verdict: Verdict; feedback: string };
+/** `mistake` is the key of a common mistake (mistakes.ts) behind work that isn't right, if one clearly fits. */
+export type Feedback = { verdict: Verdict; feedback: string; mistake?: string | null };
 
 const FeedbackSchema = z.object({
   verdict: z
@@ -68,6 +76,14 @@ const FeedbackSchema = z.object({
     .describe("unreadable only when a photo can't be read."),
   feedback: z.string().describe("One to three short sentences for the student."),
 });
+
+const NO_MISTAKE = "none";
+
+/** The feedback, plus which of these mistakes it was. The AI can only answer with a key from the list. */
+const feedbackNaming = (keys: string[]) =>
+  FeedbackSchema.extend({
+    mistake: z.enum([NO_MISTAKE, ...keys]).describe(`The listed mistake behind the problem, or "${NO_MISTAKE}".`),
+  });
 
 const HintSchema = z.object({ hint: z.string().describe("The hint, one to three short sentences.") });
 
@@ -123,6 +139,11 @@ const STAGE_TASK: Record<WorkStage, (step: number | null, solution: SolutionStep
     "Stage 5, check. The student gives their final answer and says how it meets the goal. Check that the answer is correct and that it answers exactly what was asked (the right quantity, units, or the exact statement to prove). If the answer is wrong, say which part of the work to revisit, not what the answer is.",
 };
 
+function mistakesBlock(mistakes: NonNullable<WorkInput["mistakes"]>) {
+  const list = mistakes.map((m) => `- ${m.key}: ${m.looksLike} Not this mistake: ${m.notThis}`).join("\n");
+  return `Then name the mistake, only from this list of common ones:\n${list}\n\nAnswer "${NO_MISTAKE}" if the work is correct, if the problem is something else (such as arithmetic, a slip in copying, or missing work), or if you aren't sure. If there are several problems, go by the earliest one, not by what followed from it. The student may be offered a short lesson on the mistake you name, so a wrong name wastes their time. Don't mention the list or the name in the feedback.`;
+}
+
 const MESSAGES: Record<AiFailure, string> = {
   busy: "The AI tutor is busy. Try again in a minute.",
   rate_limit: "The free AI's per-minute or daily limit is used up. Try again later.",
@@ -164,7 +185,16 @@ export function tutorOn(ai: Ask): Tutor {
         },
       ];
       if (input.photo) parts.push({ file: input.photo });
-      return ask(FeedbackSchema, RULES, parts, "medium");
+      const mistakes = input.mistakes ?? [];
+      if (!mistakes.length) return ask(FeedbackSchema, RULES, parts, "medium");
+      parts.push({ text: mistakesBlock(mistakes) });
+      const { mistake, ...feedback } = await ask(feedbackNaming(mistakes.map((m) => m.key)), RULES, parts, "medium");
+      return { ...feedback, mistake: mistake === NO_MISTAKE ? null : mistake };
+    },
+
+    async checkAlone({ problem, text }) {
+      const prompt = `A student just had a short lesson on one idea. This is a small problem on that idea, done without help.\n\nProblem:\n${problem.prompt}\n\nReference answer (for you only):\n${problem.reference}\n\nWhat makes an answer correct:\n${problem.lookFor}\n\nThe student's answer:\n${text}\n\nJudge only that idea. Don't mark an answer down for wording, for symbols typed as plain text (such as 3^k >= 2k+1), or for leaving out a proof the problem didn't ask for. Use "correct" if the idea is right, "partly" if one part of it is, and "incorrect" otherwise.`;
+      return ask(FeedbackSchema, RULES, [{ text: prompt }], "low");
     },
 
     async hint(input) {
