@@ -141,19 +141,26 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     return { choices, answer: choices.filter((u) => used.has(u)) };
   }
 
-  /** Starts a new attempt, deciding whether decoys are mixed in and whether it opens with the unit step. */
-  async function startAttempt(values: Omit<typeof attempts.$inferInsert, "withDecoys" | "stage" | "unitPending">) {
+  /**
+   * Starts a new attempt, deciding whether decoys are mixed in and whether it
+   * opens with the unit step. `alongside` is saved in the same transaction.
+   */
+  async function startAttempt(
+    values: Omit<typeof attempts.$inferInsert, "withDecoys" | "stage" | "unitPending">,
+    alongside?: (tx: Db) => Promise<void>,
+  ) {
     const detail = await questionDetail(values.questionId);
     const unit = detail && (await unitQuestion({ depth: values.depth ?? 0, focusSkillId: values.focusSkillId ?? null }, detail));
-    const [created] = await db
-      .insert(attempts)
-      .values({
-        ...values,
-        withDecoys: await decoysDue(values.ownerId, values.questionId),
-        ...(unit ? { stage: "unit" as const, unitPending: true } : {}),
-      })
-      .returning();
-    return (await view(created!))!;
+    const withDecoys = await decoysDue(values.ownerId, values.questionId);
+    const created = await db.transaction(async (tx) => {
+      await alongside?.(tx);
+      const [row] = await tx
+        .insert(attempts)
+        .values({ ...values, withDecoys, ...(unit ? { stage: "unit" as const, unitPending: true } : {}) })
+        .returning();
+      return row!;
+    });
+    return (await view(created))!;
   }
 
   /**
@@ -180,8 +187,11 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
    * Evidence for mastery: how a solve step went, for each skill it uses. Only
    * the first result per step and attempt counts, so retrying after feedback
    * doesn't inflate mastery, and asking for help first counts as a miss.
+   * Pass the transaction that saves what the evidence comes from, so mastery
+   * never counts something missing from the student's history.
    */
   async function recordEvidence(
+    tx: Db,
     attempt: Attempt,
     step: Detail["real"][number],
     stepPosition: number,
@@ -190,7 +200,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   ) {
     const skillIds = [...new Set(step.skills.map((s) => s.skillId))];
     if (!skillIds.length) return;
-    await db
+    await tx
       .insert(skillEvidence)
       .values(skillIds.map((skillId) => ({ ownerId: attempt.ownerId, attemptId: attempt.id, skillId, stepPosition, outcome, source })))
       .onConflictDoNothing();
@@ -406,10 +416,14 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     };
   }
 
-  async function saveResponse(values: typeof stageResponses.$inferInsert) {
-    const [row] = await db.insert(stageResponses).values(values).returning();
-    await db.update(attempts).set({ updatedAt: new Date() }).where(eq(attempts.id, values.attemptId));
-    return publicResponse(row!);
+  /**
+   * Saves a stage response, with any changes to its attempt. Pass a transaction
+   * so both are saved or neither is, along with any evidence.
+   */
+  async function saveResponse(tx: Db, values: typeof stageResponses.$inferInsert, changes: Partial<Attempt> = {}) {
+    const [row] = await tx.insert(stageResponses).values(values).returning();
+    await tx.update(attempts).set({ ...changes, updatedAt: new Date() }).where(eq(attempts.id, values.attemptId));
+    return row!;
   }
 
   /** Runs an AI check, turning a failure into feedback so the student's work is never lost. */
@@ -516,15 +530,20 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       return c.json({ error: "Those units don't match the course. Reload the page; it may have been edited." }, 400);
     }
     const result = gradeUnits(picked, unit.answer);
-    await db.update(attempts).set({ unitPending: false }).where(eq(attempts.id, w.attempt.id));
-    await saveResponse({
-      attemptId: w.attempt.id,
-      stage: "unit",
-      kind: "submit",
-      text: JSON.stringify(unit.choices.filter((u) => picked.includes(u))),
-      verdict: result.verdict,
-      feedback: result.feedback,
-    });
+    await db.transaction((tx) =>
+      saveResponse(
+        tx,
+        {
+          attemptId: w.attempt.id,
+          stage: "unit",
+          kind: "submit",
+          text: JSON.stringify(unit.choices.filter((u) => picked.includes(u))),
+          verdict: result.verdict,
+          feedback: result.feedback,
+        },
+        { unitPending: false },
+      ),
+    );
     const [updated] = await db.select().from(attempts).where(eq(attempts.id, w.attempt.id));
     return c.json({ view: await view(updated!), ...result });
   });
@@ -540,14 +559,16 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const result = await aiFeedback((t) =>
       t.checkUnpack({ courseName: w.detail.courseName, prompt: w.detail.question.prompt, goal, givens }),
     );
-    const response = await saveResponse({
-      attemptId: w.attempt.id,
-      stage: "unpack",
-      kind: "submit",
-      text: `Goal: ${goal}\nGivens: ${givens}`,
-      ...result,
-    });
-    return c.json({ response });
+    const saved = await db.transaction((tx) =>
+      saveResponse(tx, {
+        attemptId: w.attempt.id,
+        stage: "unpack",
+        kind: "submit",
+        text: `Goal: ${goal}\nGivens: ${givens}`,
+        ...result,
+      }),
+    );
+    return c.json({ response: await publicResponse(saved) });
   });
 
   // The optional part of unpack: define a notation symbol from the question in
@@ -640,18 +661,21 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const attempt = tries + 1;
     const result = gradeOutline(stepIds, realIds, decoyIds, attempt);
     const outlineById = new Map([...w.detail.real, ...w.detail.decoys].map((s) => [s.id, s.outline]));
-    if (result.correct) {
-      await db.update(attempts).set({ outlineDone: true }).where(eq(attempts.id, w.attempt.id));
-    }
-    const response = await saveResponse({
-      attemptId: w.attempt.id,
-      stage: "outline",
-      kind: "submit",
-      text: stepIds.map((id, i) => `${i + 1}. ${outlineById.get(id)}`).join("\n"),
-      verdict: result.verdict,
-      feedback: result.feedback,
-    });
-    return c.json({ response, marks: result.marks, correct: result.correct });
+    const saved = await db.transaction((tx) =>
+      saveResponse(
+        tx,
+        {
+          attemptId: w.attempt.id,
+          stage: "outline",
+          kind: "submit",
+          text: stepIds.map((id, i) => `${i + 1}. ${outlineById.get(id)}`).join("\n"),
+          verdict: result.verdict,
+          feedback: result.feedback,
+        },
+        result.correct ? { outlineDone: true } : {},
+      ),
+    );
+    return c.json({ response: await publicResponse(saved), marks: result.marks, correct: result.correct });
   });
 
   // Stage 2, when stuck: show the outline. Recorded, since it's a big hint.
@@ -659,8 +683,13 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const w = await workable(c.get("authUserId"), c.req.param("id"));
     if ("error" in w) return c.json({ error: w.error }, w.status);
     if (!w.attempt.outlineDone) {
-      await db.update(attempts).set({ outlineDone: true, outlineRevealed: true }).where(eq(attempts.id, w.attempt.id));
-      await saveResponse({ attemptId: w.attempt.id, stage: "outline", kind: "reveal", verdict: "unchecked" });
+      await db.transaction((tx) =>
+        saveResponse(
+          tx,
+          { attemptId: w.attempt.id, stage: "outline", kind: "reveal", verdict: "unchecked" },
+          { outlineDone: true, outlineRevealed: true },
+        ),
+      );
     }
     const [updated] = await db.select().from(attempts).where(eq(attempts.id, w.attempt.id));
     return c.json(await view(updated!));
@@ -678,10 +707,14 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const body = await c.req.parseBody();
     const stage = String(body["stage"] ?? "");
     if (!WORK_STAGES.includes(stage)) return c.json({ error: "Unknown stage" }, 400);
-    const stepText = String(body["step"] ?? "").trim();
-    const step = stage === "solve" ? Number(stepText) : null;
-    if (stage === "solve" && !(Number.isInteger(step) && step! >= 0 && step! < w.detail.real.length)) {
-      return c.json({ error: "Say which step this work is for" }, 400);
+    let step: number | null = null;
+    if (stage === "solve") {
+      // Digits only: Number("") is 0, so a missing step would count as the first one.
+      const stepText = String(body["step"] ?? "").trim();
+      if (!/^\d+$/.test(stepText) || Number(stepText) >= w.detail.real.length) {
+        return c.json({ error: "Say which step this work is for" }, 400);
+      }
+      step = Number(stepText);
     }
     const text = String(body["text"] ?? "").trim();
     if (text.length > 20000) return c.json({ error: "That's too long. Keep typed work under 20,000 characters." }, 400);
@@ -720,25 +753,29 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         }),
       );
     }
-    if (stage === "solve" && result.verdict !== "unchecked") {
-      await recordEvidence(w.attempt, w.detail.real[step!]!, step!, result.verdict, "check");
-    }
+    const { verdict } = result;
+    let saved: schema.StageResponse;
     try {
-      const response = await saveResponse({
-        id: responseId,
-        attemptId: w.attempt.id,
-        stage: stage as WorkStage,
-        stepPosition: step,
-        kind: "submit",
-        text,
-        photoKey,
-        ...result,
+      saved = await db.transaction(async (tx) => {
+        if (step !== null && verdict !== "unchecked") {
+          await recordEvidence(tx, w.attempt, w.detail.real[step]!, step, verdict, "check");
+        }
+        return saveResponse(tx, {
+          id: responseId,
+          attemptId: w.attempt.id,
+          stage: stage as WorkStage,
+          stepPosition: step,
+          kind: "submit",
+          text,
+          photoKey,
+          ...result,
+        });
       });
-      return c.json({ response });
     } catch (err) {
       if (photoKey) await storage.delete(photoKey).catch(() => {});
       throw err;
     }
+    return c.json({ response: await publicResponse(saved) });
   });
 
   // A hint for the current stage or step, more direct each time it's asked.
@@ -784,15 +821,11 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       givens: w.attempt.givensNote,
       lastTry: earlier.find((r) => r.kind === "submit")?.text ?? "",
     });
-    if (step !== null) await recordEvidence(w.attempt, w.detail.real[step]!, step, "incorrect", "hint");
-    const response = await saveResponse({
-      attemptId: w.attempt.id,
-      stage,
-      stepPosition: step,
-      kind: "hint",
-      feedback: hint,
+    const saved = await db.transaction(async (tx) => {
+      if (step !== null) await recordEvidence(tx, w.attempt, w.detail.real[step]!, step, "incorrect", "hint");
+      return saveResponse(tx, { attemptId: w.attempt.id, stage, stepPosition: step, kind: "hint", feedback: hint });
     });
-    return c.json({ response, hintsLeft: MAX_HINTS - level });
+    return c.json({ response: await publicResponse(saved), hintsLeft: MAX_HINTS - level });
   });
 
   // Stuck on a step: practice a smaller problem for its skill, then come back.
@@ -836,15 +869,17 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       generated = true;
     }
 
-    await recordEvidence(w.attempt, step, input.data.step, "incorrect", "smaller");
-    const child = await startAttempt({
-      ownerId: w.user.id,
-      questionId,
-      parentAttemptId: w.attempt.id,
-      parentStep: input.data.step,
-      focusSkillId: skillIds[0] ?? null,
-      depth: w.attempt.depth + 1,
-    });
+    const child = await startAttempt(
+      {
+        ownerId: w.user.id,
+        questionId,
+        parentAttemptId: w.attempt.id,
+        parentStep: input.data.step,
+        focusSkillId: skillIds[0] ?? null,
+        depth: w.attempt.depth + 1,
+      },
+      (tx) => recordEvidence(tx, w.attempt, step, input.data.step, "incorrect", "smaller"),
+    );
     return c.json({ ...child, generated }, 201);
   });
 

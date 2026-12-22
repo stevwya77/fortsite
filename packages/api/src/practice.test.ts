@@ -1,6 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { sql } from "drizzle-orm";
-import type { Db } from "./db";
+import { schema, type Db } from "./db";
 import { createLocalDb } from "./db/local";
 import type { ExtractedExam } from "./extract";
 import { gradeOutline, gradeUnits } from "./practice";
@@ -112,6 +112,21 @@ async function throughOutline(ctx: ReturnType<typeof setup>, view: any, realOutl
   const res = await ctx.send("token-alex", "POST", `/attempts/${id}/outline`, { stepIds: ids });
   expect((await body(res)).correct).toBe(true);
 }
+
+/** Runs `during` while every insert into `table` fails, as if the database broke at that moment. */
+async function withFailingInserts(table: "stage_responses" | "attempts", during: () => Promise<void>) {
+  await db.execute(
+    sql`create function fail_insert() returns trigger language plpgsql as $$ begin raise exception 'insert refused'; end $$`,
+  );
+  await db.execute(sql.raw(`create trigger fail_insert before insert on ${table} for each row execute function fail_insert()`));
+  try {
+    await during();
+  } finally {
+    await db.execute(sql`drop function fail_insert cascade`);
+  }
+}
+
+const evidenceCount = async () => (await db.select().from(schema.skillEvidence)).length;
 
 describe("starting an attempt", () => {
   test("only reviewed questions can be practiced, and an open attempt is picked up again", async () => {
@@ -447,6 +462,27 @@ describe("the five stages", () => {
     expect(again.view.attempt.finishedAt).toBeNull();
   });
 
+  test("solve work needs a real step number, and never falls back to the first step", async () => {
+    const { ctx, tutor } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    await throughOutline(ctx, view, exam.questions[0]!.steps.map((s) => s.outline));
+    const path = `/attempts/${view.attempt.id}/work`;
+
+    const calls = tutor.calls.length;
+    const missing = await ctx.sendForm("token-alex", path, { stage: "solve", text: "x" });
+    expect(missing.status).toBe(400);
+    for (const step of ["", "   ", "-1", "1.5", "1e0", "0x1", "one", "3"]) {
+      const res = await ctx.sendForm("token-alex", path, { stage: "solve", step, text: "x" });
+      expect({ step, status: res.status }).toEqual({ step, status: 400 });
+    }
+    expect(tutor.calls.length).toBe(calls);
+    expect(await evidenceCount()).toBe(0);
+
+    const ok = await body(await ctx.sendForm("token-alex", path, { stage: "solve", step: " 0 ", text: "x" }));
+    expect(ok.response.step).toBe(0);
+  });
+
   test("DFA answers are checked exactly, without the AI", async () => {
     const { ctx, tutor } = context();
     const { questions } = await bank(ctx);
@@ -676,5 +712,61 @@ describe("grading an outline", () => {
     expect(gradeOutline(["a", "b", "d"], ["a", "b"], decoys, 1).feedback).toBe(
       "2 of 2 steps are in the right place. One line you used doesn't belong in this solution.",
     );
+  });
+});
+
+describe("when saving fails partway", () => {
+  test("a checked step or a hint leaves no mastery evidence and no photo behind", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    await throughOutline(ctx, view, exam.questions[0]!.steps.map((s) => s.outline));
+    const id = view.attempt.id;
+    const files = ctx.files.size;
+
+    await withFailingInserts("stage_responses", async () => {
+      const work = await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "solve", step: "0", photo: photo() });
+      expect(work.status).toBe(500);
+      expect((await ctx.send("token-alex", "POST", `/attempts/${id}/hint`, { stage: "solve", step: 1 })).status).toBe(500);
+    });
+    expect(await evidenceCount()).toBe(0);
+    expect(ctx.files.size).toBe(files);
+
+    // Sending it again works, and counts once.
+    const again = await ctx.sendForm("token-alex", `/attempts/${id}/work`, { stage: "solve", step: "0", text: "Assume n odd" });
+    expect(again.status).toBe(200);
+    expect(await evidenceCount()).toBe(1);
+  });
+
+  test("branching to a smaller problem leaves no evidence if the problem can't be started", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    await throughOutline(ctx, view, exam.questions[0]!.steps.map((s) => s.outline));
+
+    await withFailingInserts("attempts", async () => {
+      expect((await ctx.send("token-alex", "POST", `/attempts/${view.attempt.id}/smaller`, { step: 0 })).status).toBe(500);
+    });
+    expect(await evidenceCount()).toBe(0);
+  });
+
+  test("the unit step and the outline can be answered again", async () => {
+    const { ctx } = context();
+    const { questions } = await bank(ctx);
+    const { view } = await start(ctx, questions[0].id);
+    const id = view.attempt.id;
+    const stepIds = exam.questions[0]!.steps.map((s) => view.outlineBank.find((l: any) => l.outline === s.outline).id);
+
+    await withFailingInserts("stage_responses", async () => {
+      for (const [path, input] of [
+        ["unit", { units: [view.unit.choices[0]] }],
+        ["outline", { stepIds }],
+        ["outline/reveal", undefined],
+      ] as const) {
+        expect((await ctx.send("token-alex", "POST", `/attempts/${id}/${path}`, input)).status).toBe(500);
+      }
+    });
+    const after = await body(await ctx.send("token-alex", "GET", `/attempts/${id}`));
+    expect(after.attempt).toMatchObject({ unitPending: true, outlineDone: false, outlineRevealed: false });
   });
 });
