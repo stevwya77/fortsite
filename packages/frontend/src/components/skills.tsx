@@ -53,7 +53,7 @@ export function Skills({ course, skills, onChanged }: { course: Course; skills: 
           return (
             <div key={layer} className="flex flex-col gap-2">
               <h3 className="text-sm font-semibold">Layer {layer}</h3>
-              <ul className="divide-y rounded-lg border">
+              <ul className="divide-y rounded-xl border bg-card">
                 {inLayer.map((s) =>
                   editing === s.id ? (
                     <li key={s.id} className="p-3">
@@ -182,7 +182,7 @@ function SkillForm({
           </button>
         ))}
         <select
-          className="h-6 rounded-md border border-input bg-background px-1 text-xs"
+          className="h-6 rounded-md border border-input bg-card px-1 text-xs"
           value=""
           onChange={(e) => e.target.value && setRequires([...requires, e.target.value])}
         >

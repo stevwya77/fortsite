@@ -10,6 +10,7 @@ import { findOrCreateUser } from "./queries";
 import { courseRoutes } from "./routes/courses";
 import { documentRoutes } from "./routes/documents";
 import { extractionRoutes } from "./routes/extraction";
+import { homeRoutes } from "./routes/home";
 import { questionRoutes } from "./routes/questions";
 import { skillRoutes } from "./routes/skills";
 import { userRoutes } from "./routes/users";
@@ -61,6 +62,7 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
   questionRoutes(app, { db, storage, currentUser });
   practiceRoutes(app, { db, storage, tutor, currentUser });
   progressRoutes(app, { db, currentUser });
+  homeRoutes(app, { db, tutor, currentUser });
   planRoutes(app, { db, currentUser });
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));

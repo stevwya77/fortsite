@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNotNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { schema, type Db } from "../db";
 import { courseSkills, groupBy, ownedCourse, practicable, realStepCount } from "../queries";
 import { studyPlan } from "./course-plan";
@@ -6,6 +6,7 @@ import { examShares, readiness, readinessScore, type AttemptRecord, type Readine
 import { computeProgress, DAY_MS, type SkillProgress } from "./mastery";
 import type { Candidate } from "./recommendations";
 import { studentToday, type StudyPlan } from "./scheduling";
+import type { TimedAttempt } from "./sessions";
 
 // Loads a student's history from the database for the plain functions in this
 // folder: mastery, questions they can practice, finished attempts, readiness.
@@ -54,6 +55,43 @@ export async function loadProgress(
     evidence,
     finished.filter((a) => a.finishedAt!.getTime() <= asOf).map((a) => ({ ...a, finishedAt: a.finishedAt! })),
   );
+}
+
+/** What the Home and Progress pages both start from: a course's skills, bank, plan and the student's mastery. */
+export async function loadCourseStudy(db: Db, userId: string, course: schema.Course, today: string | undefined, now: Date) {
+  const [skillList, candidates] = await Promise.all([
+    courseSkills(db, course.id),
+    practiceCandidates(db, userId, course.id),
+  ]);
+  const [progress, plan] = await Promise.all([
+    loadProgress(db, userId, skillList.map((s) => s.id)),
+    studyPlan(db, userId, course, skillList, studentToday(today, now)),
+  ]);
+  const inPlan = (id: string) => !plan.allowed || plan.allowed.has(id);
+  return {
+    skillList,
+    candidates,
+    progress,
+    plan,
+    /** The next exam's day, for pulling reviews forward. */
+    exam: plan.exam ? new Date(`${plan.exam.date}T00:00:00Z`) : null,
+    /** Whether the course's mode lets a session use this skill. */
+    inPlan,
+    scoped: [...progress.values()].filter((p) => inPlan(p.skillId)),
+    sessionCandidates: candidates.filter((q) => q.skillIds.every(inPlan)),
+  };
+}
+
+/** The student's last finished questions with how long each took, to estimate their pace. */
+export async function recentTimes(db: Db, userId: string): Promise<TimedAttempt[]> {
+  const rows = await db
+    .select({ startedAt: attempts.createdAt, finishedAt: attempts.finishedAt, steps: realStepCount })
+    .from(attempts)
+    .innerJoin(questions, eq(questions.id, attempts.questionId))
+    .where(and(eq(attempts.ownerId, userId), isNull(attempts.parentAttemptId), isNotNull(attempts.finishedAt)))
+    .orderBy(desc(attempts.finishedAt))
+    .limit(15);
+  return rows.map((r) => ({ ...r, finishedAt: r.finishedAt! }));
 }
 
 /**
@@ -236,6 +274,10 @@ export async function practiceCandidates(db: Db, userId: string, courseId: strin
       lastAttemptAt: last,
       openAttemptId: open?.id ?? null,
       openUnitPending: open?.unitPending ?? false,
+      openUpdatedAt: open?.updatedAt ?? null,
+      lastFinishedAt: mine
+        .filter((t) => t.finishedAt && !t.parentAttemptId)
+        .reduce<Date | null>((m, t) => (!m || t.finishedAt! > m ? t.finishedAt : m), null),
     };
   });
 }

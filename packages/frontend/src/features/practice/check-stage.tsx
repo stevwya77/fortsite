@@ -51,7 +51,7 @@ export function CheckStage({
         />
       )}
       {checked && (
-        <div className="flex flex-col gap-2 rounded-lg border p-3">
+        <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
           <p className="text-sm font-medium">How sure are you of your answer?</p>
           <div className="flex flex-wrap gap-2">
             {CONFIDENCE.map((label, i) => (

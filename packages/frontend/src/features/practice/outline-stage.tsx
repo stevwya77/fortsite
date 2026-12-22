@@ -101,7 +101,7 @@ export function OutlineStage({
             <button
               key={l.id}
               onClick={() => edit([...chosen, l.id])}
-              className="flex items-start gap-2 rounded-md border bg-background p-2 text-left text-sm hover:bg-muted"
+              className="flex items-start gap-2 rounded-md border bg-card p-2 text-left text-sm hover:bg-muted"
             >
               <Plus className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
               <span>
@@ -181,7 +181,7 @@ function SortableLine({
     <li
       ref={setNodeRef}
       style={{ transform: CSS.Transform.toString(transform), transition }}
-      className={`flex items-center gap-1 rounded-md border bg-background p-2 text-sm ${mark ? MARK_STYLE[mark] : ''} ${
+      className={`flex items-center gap-1 rounded-md border bg-card p-2 text-sm ${mark ? MARK_STYLE[mark] : ''} ${
         isDragging ? 'z-10 shadow-lg' : ''
       }`}
       title={mark ? MARK_LABEL[mark] : undefined}

@@ -34,7 +34,7 @@ export function Plan({ course, skills, onFiles }: { course: Course; skills: Skil
   return (
     <section className="flex flex-col gap-10">
       <p className="text-sm text-muted-foreground">
-        Your plan shapes what the Study tab offers. In <strong>study along</strong> mode, it only practices skills from
+        Your plan shapes what your study sessions offer. In <strong>study along</strong> mode, it only practices skills from
         weeks the class has reached. In <strong>cram</strong> mode, it ranks everything the next exam covers by how much
         it's worth. In both, reviews are pulled forward to land before the next exam. The AI fills this in from a
         syllabus or rubric you upload under{' '}
@@ -165,7 +165,7 @@ function ExamRow({ exam, weeks, past, onChanged }: { exam: CourseExam; weeks: Sy
   }
 
   return (
-    <li className={`flex flex-col gap-1 rounded-lg border p-3 ${past ? 'opacity-60' : ''}`}>
+    <li className={`flex flex-col gap-1 rounded-xl border bg-card p-3 ${past ? 'opacity-60' : ''}`}>
       <div className="grid gap-2 sm:grid-cols-[1fr_10rem_10rem_auto] sm:items-center">
         <input
           aria-label="Exam name"
@@ -269,7 +269,7 @@ function Weeks({ course, weeks, skills, onSaved }: { course: Course; weeks: Syll
       {draft.length > 0 && (
         <ol className="flex flex-col gap-2">
           {draft.map((w, i) => (
-            <li key={i} className={`flex flex-col gap-2 rounded-lg border p-3 ${w.week === current ? 'border-foreground' : ''}`}>
+            <li key={i} className={`flex flex-col gap-2 rounded-xl border bg-card p-3 ${w.week === current ? 'border-foreground' : ''}`}>
               <div className="grid gap-2 sm:grid-cols-[7rem_10rem_1fr_auto] sm:items-center">
                 <label className="flex items-center gap-1 text-sm">
                   Week
@@ -404,7 +404,7 @@ function Rubric({ rubric, skills, onSaved }: { rubric: CoursePlan['rubrics'][num
   }
 
   return (
-    <div className="flex flex-col gap-2 rounded-lg border p-3">
+    <div className="flex flex-col gap-2 rounded-xl border bg-card p-3">
       <h3 className="text-sm font-semibold">Rubric: {rubric.title}</h3>
       {!rubric.read && !rows.length ? (
         <p className="text-xs text-muted-foreground">Not read yet. Use Read rubric under Files, or add points by hand.</p>

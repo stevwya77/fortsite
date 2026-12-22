@@ -5,10 +5,10 @@ import { ReadinessCard, ReviewReminder } from '@/components/engagement'
 import { Button } from '@/components/ui/button'
 import { UnitTags } from '@/components/unit-tags'
 import { bySkillOrder, localToday, monthDay, pct, plural, shortDate, weightSourceText, whenDue } from '@/lib/utils'
+import { startPractice } from '@/lib/start-practice'
 import {
   json,
   useApi,
-  type AttemptView,
   type Course,
   type NextItem,
   type NextUp,
@@ -52,15 +52,16 @@ const PHASE_STYLE: Record<Phase, string> = {
 
 
 /**
- * The study screen: what to practice next, chosen from the student's
+ * The Progress page: exam readiness, what to practice next, chosen from the student's
  * mastery, and the skill map with its cracks.
  */
-export function Study({
+export function Progress({
   course,
   skills,
   onPractice,
   onPlan,
   onCourseChanged,
+  showMap = false,
 }: {
   course: Course
   skills: Skill[]
@@ -68,6 +69,8 @@ export function Study({
   /** Opens the Plan tab (syllabus weeks, exams, exam weights). */
   onPlan: () => void
   onCourseChanged: () => void
+  /** Opens scrolled to the skill map. */
+  showMap?: boolean
 }) {
   const api = useApi()
   const [next, setNext] = useState<NextUp | null>(null)
@@ -106,11 +109,17 @@ export function Study({
     load()
   }, [load])
 
-  async function start(key: string, run: () => Promise<AttemptView>) {
+  // The map only has its full height once progress has loaded.
+  const loaded = progress !== null
+  useEffect(() => {
+    if (showMap && loaded) document.getElementById('skill-map')?.scrollIntoView({ block: 'start' })
+  }, [showMap, loaded])
+
+  async function start(key: string, run: () => Promise<string>) {
     setBusy(key)
     setError(null)
     try {
-      onPractice((await run()).attempt.id)
+      onPractice(await run())
     } catch (err) {
       setError((err as Error).message)
       setBusy(null)
@@ -131,12 +140,7 @@ export function Study({
     }
   }
 
-  const startItem = (item: NextItem, i: number) =>
-    start(`item-${i}`, () =>
-      item.kind === 'learn'
-        ? api<AttemptView>(`/skills/${item.skillId}/practice`, json('POST', {}))
-        : api<AttemptView>(`/questions/${item.questionId}/attempts`, json('POST', {})),
-    )
+  const startItem = (item: NextItem, i: number) => start(`item-${i}`, () => startPractice(api, item))
 
   const name = (id: string) => skills.find((s) => s.id === id)?.name ?? 'a skill'
   const byId = new Map(progress?.map((p) => [p.skillId, p]))
@@ -186,7 +190,7 @@ export function Study({
         ) : (
           <ol className="flex flex-col gap-2">
             {next.items.map((item, i) => (
-              <li key={i} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3">
+              <li key={i} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-3">
                 <div className="min-w-0 flex-1">
                   <p className="text-sm">
                     <span className="mr-2 rounded-full border px-1.5 text-xs font-medium">{KIND_LABEL[item.kind]}</span>
@@ -249,7 +253,7 @@ export function Study({
         )}
 
         {chosen && chosenProgress && (
-          <div className="flex flex-col gap-2 rounded-lg border p-4 text-sm">
+          <div className="flex flex-col gap-2 rounded-xl border bg-card p-4 text-sm">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h3 className="font-heading text-base font-semibold">{chosen.name}</h3>
@@ -258,7 +262,7 @@ export function Study({
               <Button
                 size="sm"
                 disabled={busy !== null || chosenProgress.questionCount === 0}
-                onClick={() => start('skill', () => api<AttemptView>(`/skills/${chosen.id}/practice`, json('POST', {})))}
+                onClick={() => start('skill', () => startPractice(api, { kind: 'learn', skillId: chosen.id, questionId: null }))}
               >
                 {busy === 'skill' ? 'Opening…' : 'Practice this skill'}
               </Button>
@@ -556,7 +560,7 @@ function ModeCard({
   }
 
   return (
-    <div className="flex flex-col gap-3 rounded-lg border p-4">
+    <div className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div role="radiogroup" aria-label="Study mode" className="inline-flex rounded-lg border p-0.5">
           {MODES.map((m) => (

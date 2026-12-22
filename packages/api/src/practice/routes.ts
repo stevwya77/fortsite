@@ -509,13 +509,17 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     const user = await currentUser(c.get("authUserId"));
     const skill = await ownedSkill(db, user.id, c.req.param("id"));
     if (!skill) return c.json({ error: "Not found" }, 404);
+    const input = await readJson(c, z.object({ questionId: z.string().optional() }).optional());
+    if (!input.ok) return input.response;
 
     // Pick up an unfinished drill on this skill first.
     const open = await openAttempt(db, user.id, eq(attempts.focusSkillId, skill.id));
     if (open) return c.json({ ...(await view(open)), generated: false });
 
     const candidates = await practiceCandidates(db, user.id, skill.courseId);
-    let questionId = pickForSkill(candidates, skill.id)?.id ?? null;
+    // A study session names the question it planned; anything else is picked now.
+    const planned = candidates.find((q) => q.id === input.data?.questionId && q.skillIds.includes(skill.id));
+    let questionId = (planned ?? pickForSkill(candidates, skill.id))?.id ?? null;
     let generated = false;
     if (!questionId) {
       // Base the new problem on the smallest question that uses the skill.

@@ -80,7 +80,7 @@ export function Bank({
       {questions?.map((q) => {
         const tagged = [...new Set(q.steps.flatMap((s) => s.skillIds))]
         return (
-          <article key={q.id} className="flex flex-col gap-2 rounded-lg border p-4">
+          <article key={q.id} className="flex flex-col gap-2 rounded-xl border bg-card p-4">
             <div className="flex items-start justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 Question {q.label}

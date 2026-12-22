@@ -139,7 +139,7 @@ export function Documents({
         ) : documents.length === 0 ? (
           <p className="text-sm text-muted-foreground">No files in this course yet. Upload a past exam to start.</p>
         ) : (
-          <ul className="divide-y rounded-lg border">
+          <ul className="divide-y rounded-xl border bg-card">
             {documents.map((doc) => (
               <li key={doc.id} className="flex items-center justify-between gap-3 p-3">
                 <div className="min-w-0">
@@ -194,7 +194,7 @@ export function Documents({
       {unfiled.length > 0 && (
         <section className="flex flex-col gap-3">
           <h2 className="font-heading text-lg font-semibold">Files not in a course</h2>
-          <ul className="divide-y rounded-lg border">
+          <ul className="divide-y rounded-xl border bg-card">
             {unfiled.map((doc) => (
               <li key={doc.id} className="flex items-center justify-between gap-3 p-3">
                 <p className="min-w-0 truncate font-medium">{doc.title}</p>
@@ -347,7 +347,7 @@ function UploadForm({ courseId, onUploaded }: { courseId: string; onUploaded: ()
   }
 
   return (
-    <form onSubmit={submit} className="flex flex-col gap-3 rounded-lg border p-4">
+    <form onSubmit={submit} className="flex flex-col gap-3 rounded-xl border bg-card p-4">
       <h2 className="font-heading text-lg font-semibold">Upload an exam or course file</h2>
       <input type="hidden" name="courseId" value={courseId} />
       <label className="flex flex-col gap-1 text-sm">
