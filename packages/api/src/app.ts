@@ -4,7 +4,7 @@ import type { Db } from "./db";
 import type { QuestionExtractor } from "./extract";
 import { describeError, type Env } from "./http";
 import { planRoutes } from "./plan";
-import { practiceRoutes } from "./practice";
+import { practiceRoutes } from "./practice/routes";
 import { progressRoutes } from "./progress";
 import { findOrCreateUser } from "./queries";
 import { courseRoutes } from "./routes/courses";

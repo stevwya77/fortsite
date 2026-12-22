@@ -3,7 +3,7 @@ import type { Hono } from "hono";
 import { z } from "zod";
 import { schema, type Db } from "../db";
 import { readJson, type CurrentUser, type Env } from "../http";
-import { deletePhotos, photoKeys } from "../practice";
+import { deletePhotos, photoKeys } from "../practice/photos";
 import { ownedCourse, ownedDocument, publicDocument } from "../queries";
 import { userPrefix, type FileStorage } from "../storage";
 

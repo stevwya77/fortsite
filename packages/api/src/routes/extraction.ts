@@ -6,7 +6,7 @@ import { schema, type Db } from "../db";
 import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam, type QuestionExtractor } from "../extract";
 import { describeError, type CurrentUser, type Env } from "../http";
 import { saveRubric, saveSyllabus } from "../plan";
-import { deletePhotos, photoKeys } from "../practice";
+import { deletePhotos, photoKeys } from "../practice/photos";
 import {
   courseSkills,
   insertSteps,

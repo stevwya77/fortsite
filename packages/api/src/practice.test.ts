@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { schema, type Db } from "./db";
 import { createLocalDb } from "./db/local";
 import type { ExtractedExam } from "./extract";
-import { gradeOutline, gradeUnits } from "./practice";
+import { gradeOutline, gradeUnits } from "./practice/grading";
 import { body, fakeExtractor, fakeTutor, pdf, photo, setup } from "./test-helpers";
 import { TutorError } from "./tutor";
 

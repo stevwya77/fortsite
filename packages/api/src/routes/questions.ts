@@ -4,7 +4,7 @@ import { z } from "zod";
 import { answerKeyError, type AnswerKind } from "../automata";
 import { schema, type Db } from "../db";
 import { readJson, UUID, type CurrentUser, type Env } from "../http";
-import { deletePhotos, photoKeys } from "../practice";
+import { deletePhotos, photoKeys } from "../practice/photos";
 import {
   groupBy,
   insertSteps,
