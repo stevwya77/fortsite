@@ -52,6 +52,10 @@ The free tier has daily and per-minute limits, which are plenty for one person s
 
 Splitting one exam costs roughly 30 to 60 cents with Claude Opus 5.5, depending on its length. Each check or hint while solving is a much smaller call. These are estimates; the Console's usage page shows the real figures.
 
+### Optional: let students add their own AI key
+
+Students can add their own Claude or Gemini key in Settings once the API has a secret to encrypt it with. Make one with `openssl rand -base64 32` and put it in `packages/api/.env` as `AI_KEY_SECRET=…`. Without it, Settings doesn't offer the choice. Use a different secret for each stage, and don't change it later: saved keys can't be read without it, and students would have to add theirs again.
+
 Check that Git ignores both files. Neither should appear in `git status`.
 
 ### Start it
@@ -118,6 +122,7 @@ bunx sst secret set DatabaseUrl 'postgresql://…'
 bunx sst secret set ClerkSecretKey sk_test_…
 bunx sst secret set ClerkPublishableKey pk_test_…
 bunx sst secret set GeminiApiKey …        # free AI for now (or AnthropicApiKey for Claude)
+bunx sst secret set AiKeySecret "$(openssl rand -base64 32)"   # once: lets students add their own AI key
 ```
 
 ### Create the tables and deploy

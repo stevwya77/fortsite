@@ -3,6 +3,17 @@ import { useGetToken } from './auth'
 
 const baseUrl = (import.meta.env.VITE_API_URL ?? '/api').replace(/\/+$/, '')
 
+export type AiProvider = 'claude' | 'gemini'
+
+export type AiSettings = {
+  /** The student's own key, if they added one. The key itself never leaves the server. */
+  own: { provider: AiProvider; addedAt: string } | null
+  /** The AI used without a key of their own. Null when the server has none. */
+  server: AiProvider | null
+  /** Whether this server can store students' keys. */
+  canAdd: boolean
+}
+
 export type DocumentKind = 'exam' | 'practice_exam' | 'syllabus' | 'rubric' | 'other'
 
 export type Season = 'winter' | 'spring' | 'summer' | 'fall'

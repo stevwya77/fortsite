@@ -10,4 +10,8 @@ export const secrets = {
   anthropicApiKey: new sst.Secret("AnthropicApiKey", ""),
   // Google AI Studio → Get API key (free tier).
   geminiApiKey: new sst.Secret("GeminiApiKey", ""),
+  // Encrypts the AI keys students add themselves: `openssl rand -base64 32`.
+  // Changing it makes every saved key unreadable, so students must add theirs again.
+  // The empty default means students can't add keys.
+  aiKeySecret: new sst.Secret("AiKeySecret", ""),
 };

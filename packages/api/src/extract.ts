@@ -142,8 +142,10 @@ function checkType(contentType: string) {
 
 const MESSAGES: Record<AiFailure, string> = {
   busy: "The AI service is busy. Try again in a few minutes.",
-  rate_limit: "The free AI's daily or per-minute limit is used up. Try again later.",
-  rejected: "The AI service rejected the request. Check the API key and the file.",
+  rate_limit: "The AI's usage limit is used up for now. Try again later.",
+  bad_key: "The AI service rejected the app's key.",
+  no_credit: "The app's AI account is out of credit.",
+  rejected: "The AI service rejected the request. Check the file.",
   refused: "The AI declined to process this document.",
   too_long: "This document is too long to split in one go. Try uploading fewer pages.",
   unreadable: "The AI's answer couldn't be read. Try again.",
@@ -166,7 +168,7 @@ export function extractorOn(ask: Ask): QuestionExtractor {
         maxTokens: 64000,
       });
     } catch (err) {
-      if (err instanceof AiError) throw new ExtractionError(MESSAGES[err.reason]);
+      if (err instanceof AiError) throw new ExtractionError(err.forStudent ?? MESSAGES[err.reason]);
       throw err;
     }
   };

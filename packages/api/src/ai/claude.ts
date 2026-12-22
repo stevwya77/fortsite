@@ -1,6 +1,6 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { betaZodOutputFormat } from "@anthropic-ai/sdk/helpers/beta/zod";
-import { AiError, type Ask, type AskOptions } from "./provider";
+import { AiError, type AiFailure, type Ask, type AskOptions, type KeyCheck } from "./provider";
 
 const CLAUDE_MODEL = "claude-opus-5-5";
 
@@ -39,7 +39,7 @@ export function claudeAsk(apiKey: string, { label, timeoutMs }: AskOptions): Ask
     } catch (err) {
       if (err instanceof Anthropic.APIError) {
         console.error(`${label} API error ${err.status ?? ""}: ${err.message}`);
-        throw new AiError(err.status === 429 || (err.status ?? 0) >= 500 ? "busy" : "rejected");
+        throw new AiError(failure(err));
       }
       throw err;
     }
@@ -50,4 +50,24 @@ export function claudeAsk(apiKey: string, { label, timeoutMs }: AskOptions): Ask
     console.log(`${label}: ${message.usage.input_tokens} input and ${message.usage.output_tokens} output tokens`);
     return message.parsed_output;
   };
+}
+
+/** No status means the connection failed. Running out of prepaid credit is a 400 that only its message tells apart. */
+function failure({ status, message }: { status?: number; message: string }): AiFailure {
+  if (status === undefined || status >= 500) return "busy";
+  if (status === 429) return "rate_limit";
+  if (status === 401 || status === 403) return "bad_key";
+  if (status === 402 || (status === 400 && /credit balance|spend limit|usage limit/i.test(message))) return "no_credit";
+  return "rejected";
+}
+
+/** Asks Anthropic whether a key works and can use the app's model. Uses no tokens. */
+export async function checkClaudeKey(apiKey: string): Promise<KeyCheck> {
+  try {
+    await new Anthropic({ apiKey, timeout: 15_000, maxRetries: 1 }).models.retrieve(CLAUDE_MODEL);
+    return "ok";
+  } catch (err) {
+    if (err instanceof Anthropic.APIError && [401, 403, 404].includes(err.status ?? 0)) return "rejected";
+    return "unreachable";
+  }
 }

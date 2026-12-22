@@ -24,6 +24,9 @@ describe("sign-in check", () => {
   for (const [method, path] of [
     ["GET", "/me"],
     ["DELETE", "/me"],
+    ["GET", "/me/ai"],
+    ["PUT", "/me/ai"],
+    ["DELETE", "/me/ai"],
     ["GET", "/documents"],
     ["POST", "/documents"],
     ["GET", "/documents/00000000-0000-0000-0000-000000000000"],

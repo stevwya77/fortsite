@@ -71,6 +71,13 @@
       "when": 1797800218535,
       "tag": "0009_symbol_definitions",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797937421359,
+      "tag": "0010_student_ai_keys",
+      "breakpoints": true
     }
   ]
 }

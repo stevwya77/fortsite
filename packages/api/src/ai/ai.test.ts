@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { ExtractionError, extractorOn } from "../extract";
 import { TutorError, tutorOn } from "../tutor";
 import { AiError, type Ask, type AskRequest } from "./provider";
-import { aiOn, serverConnection } from "./resolve";
+import { aiOn, askOn, serverConnection } from "./resolve";
 
 /** An Ask that records each request and then fails or answers as told. */
 function fakeAsk(result: AiError | unknown) {
@@ -29,7 +29,7 @@ describe("choosing the AI", () => {
   test("builds both parts on a connection, and neither without one", () => {
     expect(aiOn(null)).toEqual({ extractor: null, tutor: null });
     for (const provider of ["claude", "gemini"] as const) {
-      const ai = aiOn({ provider, apiKey: "key" });
+      const ai = aiOn((options) => askOn({ provider, apiKey: "key" }, options));
       expect(ai.extractor).not.toBeNull();
       expect(ai.tutor).not.toBeNull();
     }
@@ -56,7 +56,7 @@ describe("extractor on the shared AI call", () => {
 
   test("words each failure for the student", async () => {
     const cases = [
-      ["rate_limit", "The free AI's daily or per-minute limit is used up. Try again later."],
+      ["rate_limit", "The AI's usage limit is used up for now. Try again later."],
       ["too_long", "This document is too long to split in one go. Try uploading fewer pages."],
       ["refused", "The AI declined to process this document."],
     ] as const;

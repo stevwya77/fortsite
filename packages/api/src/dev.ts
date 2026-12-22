@@ -3,7 +3,9 @@
 // Clerk development instance works), or, offline, through the local dev
 // sign-in with FORTSITE_DEV_AUTH=1 (src/dev-auth.ts).
 import { join } from "node:path";
-import { aiOn, sameAiForAll, serverConnection } from "./ai/resolve";
+import { createKeyVault } from "./ai/key-vault";
+import { checkKey, serverConnection } from "./ai/resolve";
+import { studentAi } from "./ai/student-keys";
 import { createApp } from "./app";
 import { type AuthProvider, createClerkAuth } from "./auth";
 import { createDevAuth, isLocalHost } from "./dev-auth";
@@ -35,13 +37,18 @@ const serverAi = serverConnection({ anthropic: process.env.ANTHROPIC_API_KEY, ge
 if (!serverAi) console.warn("No ANTHROPIC_API_KEY or GEMINI_API_KEY in packages/api/.env, so splitting exams and the AI tutor are off.");
 else console.log(`Splitting exams with ${serverAi.provider === "claude" ? "Claude" : "Gemini (free tier)"}`);
 
+// Optional: without it, students can't add their own AI key in Settings.
+const vault = createKeyVault(process.env.AI_KEY_SECRET);
+
 const port = Number(process.env.PORT ?? 3000);
 const localDir = join(import.meta.dir, "..", ".local");
+const db = await createLocalDb(join(localDir, "db"));
 const app = createApp({
-  db: await createLocalDb(join(localDir, "db")),
+  db,
   storage: createLocalStorage(join(localDir, "uploads")),
   auth,
-  resolveAi: sameAiForAll(aiOn(serverAi)),
+  resolveAi: studentAi({ db, vault, server: serverAi }),
+  aiKeys: { vault, checkKey, serverProvider: serverAi?.provider ?? null },
 });
 
 console.log(`Local API running at http://localhost:${port}`);

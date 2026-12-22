@@ -30,17 +30,25 @@ export type Ask = <T extends z.ZodType>(request: AskRequest<T>) => Promise<z.inf
 
 /**
  * Why a call failed, so each caller can word its own message for the student:
- * busy (overloaded or down), rate_limit (the free tier's quota is used up),
- * rejected (bad key or request), refused (the model declined), too_long
+ * busy (overloaded or down), rate_limit (too many calls, or a quota is used
+ * up), bad_key (the key was turned away), no_credit (the account can't pay),
+ * rejected (the request itself was refused), refused (the model declined), too_long
  * (hit the output limit), unreadable (the answer didn't match the schema).
  */
-export type AiFailure = "busy" | "rate_limit" | "rejected" | "refused" | "too_long" | "unreadable";
+export type AiFailure = "busy" | "rate_limit" | "bad_key" | "no_credit" | "rejected" | "refused" | "too_long" | "unreadable";
 
 export class AiError extends Error {
-  constructor(readonly reason: AiFailure) {
+  constructor(
+    readonly reason: AiFailure,
+    /** Wording for the student that wins over the caller's own, such as for a problem with their own key. */
+    readonly forStudent?: string,
+  ) {
     super(`AI call failed: ${reason}`);
   }
 }
 
 /** Settings for one caller's calls. `label` names the caller in logs. */
 export type AskOptions = { label: string; timeoutMs: number };
+
+/** What a provider said about a key: it works, it was turned away, or the provider couldn't be asked. */
+export type KeyCheck = "ok" | "rejected" | "unreachable";

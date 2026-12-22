@@ -44,7 +44,7 @@ export function DeleteAccount() {
         <h2 className="font-heading text-lg font-semibold">Delete my data</h2>
         <p className="text-sm text-muted-foreground">
           Permanently removes your account and everything in it: uploaded files, courses, questions, skills,
-          practice history and photos of your work. This cannot be undone.
+          practice history, photos of your work and your AI key. This cannot be undone.
         </p>
       </div>
 

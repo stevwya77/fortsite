@@ -1,6 +1,6 @@
 import { ApiError as GeminiApiError, FinishReason, GoogleGenAI, ThinkingLevel } from "@google/genai";
 import { z } from "zod";
-import { AiError, type Ask, type AskOptions, type Effort } from "./provider";
+import { AiError, type AiFailure, type Ask, type AskOptions, type Effort, type KeyCheck } from "./provider";
 
 // Google's free tier covers this model. Free-tier content may be used by Google to improve its products.
 const GEMINI_MODEL = "gemini-3.8-flash";
@@ -42,7 +42,7 @@ export function geminiAsk(apiKey: string, { label, timeoutMs }: AskOptions): Ask
     } catch (err) {
       if (err instanceof GeminiApiError) {
         console.error(`${label} API error ${err.status}: ${err.message}`);
-        throw new AiError(err.status === 429 ? "rate_limit" : err.status >= 500 ? "busy" : "rejected");
+        throw new AiError(failure(err));
       }
       throw err;
     }
@@ -62,4 +62,23 @@ export function geminiAsk(apiKey: string, { label, timeoutMs }: AskOptions): Ask
     );
     return parsed.data;
   };
+}
+
+/** Google answers a mistyped key with a 400 that only its message tells apart from a bad request. */
+function failure({ status, message }: { status: number; message: string }): AiFailure {
+  if (status >= 500) return "busy";
+  if (status === 429) return "rate_limit";
+  if (status === 401 || status === 403 || (status === 400 && /api[ _]key/i.test(message))) return "bad_key";
+  return "rejected";
+}
+
+/** Asks Google whether a key works and can use the app's model. Uses no tokens. */
+export async function checkGeminiKey(apiKey: string): Promise<KeyCheck> {
+  try {
+    await new GoogleGenAI({ apiKey }).models.get({ model: GEMINI_MODEL, config: { httpOptions: { timeout: 15_000 } } });
+    return "ok";
+  } catch (err) {
+    if (err instanceof GeminiApiError && [400, 401, 403, 404].includes(err.status)) return "rejected";
+    return "unreachable";
+  }
 }

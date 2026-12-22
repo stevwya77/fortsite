@@ -1,5 +1,7 @@
 import { sameAiForAll, type ResolveAi } from "./ai/resolve";
 import { createApp } from "./app";
+import { createKeyVault } from "./ai/key-vault";
+import type { AiKeyDeps } from "./routes/ai-key";
 import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
 import type { CourseDocInput, ExtractedRubric, ExtractedSyllabus } from "./course-docs";
@@ -14,6 +16,9 @@ const TOKENS: Record<string, string> = {
   "token-alex": "clerk_alex",
   "token-sam": "clerk_sam",
 };
+
+/** Encrypts keys in tests, with a fixed made-up secret. */
+export const testVault = createKeyVault(Buffer.alloc(32, 7).toString("base64"))!;
 
 /**
  * `next` is what the fake AI returns: one exam, an error, or a list of
@@ -101,7 +106,7 @@ export function fakeTutor(): FakeTutor {
  */
 export function setup(
   db: Db,
-  options: { extractor?: QuestionExtractor | null; tutor?: Tutor | null; resolveAi?: ResolveAi } = {},
+  options: { extractor?: QuestionExtractor | null; tutor?: Tutor | null; resolveAi?: ResolveAi; aiKeys?: Partial<AiKeyDeps> } = {},
 ) {
   const files = new Map<string, File>();
   const deletedAccounts: string[] = [];
@@ -135,7 +140,8 @@ export function setup(
   const extractor = options.extractor === undefined ? fakeExtractor() : options.extractor;
   const tutor = options.tutor === undefined ? fakeTutor() : options.tutor;
   const resolveAi = options.resolveAi ?? sameAiForAll({ extractor, tutor });
-  const app = createApp({ db, storage, auth, resolveAi });
+  const aiKeys: AiKeyDeps = { vault: testVault, checkKey: async () => "ok", serverProvider: "gemini", ...options.aiKeys };
+  const app = createApp({ db, storage, auth, resolveAi, aiKeys });
 
   const as = (token: string) => ({ authorization: `Bearer ${token}` });
   const upload = (token: string, fields: Record<string, string | File>) => {

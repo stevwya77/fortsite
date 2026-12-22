@@ -1,18 +1,20 @@
 import { createExtractor, type QuestionExtractor } from "../extract";
 import { createTutor, type Tutor } from "../tutor";
-import { claudeAsk } from "./claude";
-import { geminiAsk } from "./gemini";
-import type { Ask, AskOptions } from "./provider";
+import { checkClaudeKey, claudeAsk } from "./claude";
+import { checkGeminiKey, geminiAsk } from "./gemini";
+import type { Ask, AskOptions, KeyCheck } from "./provider";
 
 /**
  * Decides which AI does a student's work. Routes ask `resolveAi(userId)` each
  * time they need the AI instead of holding one for the whole server, so
- * different students can be on different providers. Today everyone gets the
- * server's own AI; a student's own connection would be looked up here.
+ * different students can be on different providers: their own key if they
+ * added one (student-keys.ts), else the server's.
  */
 
+export type AiProvider = "claude" | "gemini";
+
 /** One way to reach an AI: the provider and the key to use with it. */
-export type AiConnection = { provider: "claude" | "gemini"; apiKey: string };
+export type AiConnection = { provider: AiProvider; apiKey: string };
 
 /** The AI one student's requests use. Each part is null when no AI is available to them. */
 export type StudentAi = {
@@ -25,15 +27,26 @@ export type StudentAi = {
 /** Finds a student's AI by their user ID. May read the database, so call it outside transactions. */
 export type ResolveAi = (userId: string) => Promise<StudentAi>;
 
-const PROVIDERS: Record<AiConnection["provider"], (apiKey: string, options: AskOptions) => Ask> = {
-  claude: claudeAsk,
-  gemini: geminiAsk,
+type Provider = {
+  ask: (apiKey: string, options: AskOptions) => Ask;
+  check: (apiKey: string) => Promise<KeyCheck>;
 };
 
-/** The extractor and tutor on one connection, or neither when there is none. */
-export function aiOn(connection: AiConnection | null): StudentAi {
-  if (!connection) return { extractor: null, tutor: null };
-  const connect = (options: AskOptions) => PROVIDERS[connection.provider](connection.apiKey, options);
+const PROVIDERS: Record<AiProvider, Provider> = {
+  claude: { ask: claudeAsk, check: checkClaudeKey },
+  gemini: { ask: geminiAsk, check: checkGeminiKey },
+};
+
+/** One caller's calls on a connection. */
+export const askOn = ({ provider, apiKey }: AiConnection, options: AskOptions) => PROVIDERS[provider].ask(apiKey, options);
+
+/** Asks a connection's provider whether its key works. */
+export type CheckKey = (connection: AiConnection) => Promise<KeyCheck>;
+export const checkKey: CheckKey = ({ provider, apiKey }) => PROVIDERS[provider].check(apiKey);
+
+/** The extractor and tutor on one way of asking, or neither when there is none. */
+export function aiOn(connect: ((options: AskOptions) => Ask) | null): StudentAi {
+  if (!connect) return { extractor: null, tutor: null };
   return { extractor: createExtractor(connect), tutor: createTutor(connect) };
 }
 

@@ -125,7 +125,9 @@ const STAGE_TASK: Record<WorkStage, (step: number | null, solution: SolutionStep
 
 const MESSAGES: Record<AiFailure, string> = {
   busy: "The AI tutor is busy. Try again in a minute.",
-  rate_limit: "The free AI's per-minute or daily limit is used up. Try again later.",
+  rate_limit: "The AI's usage limit is used up for now. Try again later.",
+  bad_key: "The AI service rejected the app's key.",
+  no_credit: "The app's AI account is out of credit.",
   rejected: "The AI tutor couldn't take this request.",
   refused: "The AI tutor declined this request.",
   too_long: "The AI tutor's answer was cut off. Try again.",
@@ -145,7 +147,7 @@ export function tutorOn(ai: Ask): Tutor {
     try {
       return await ai({ schema, system, parts, effort, maxTokens: 16000 });
     } catch (err) {
-      if (err instanceof AiError) throw new TutorError(MESSAGES[err.reason]);
+      if (err instanceof AiError) throw new TutorError(err.forStudent ?? MESSAGES[err.reason]);
       throw err;
     }
   };

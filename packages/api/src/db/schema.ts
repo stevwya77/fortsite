@@ -29,6 +29,19 @@ export const users = pgTable("users", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+export const aiProvider = pgEnum("ai_provider", ["claude", "gemini"]);
+
+// A student's own AI key, at most one each. Encrypted by src/ai/key-vault.ts;
+// it's in its own table so no query on users can pick it up by accident.
+export const studentAiKeys = pgTable("student_ai_keys", {
+  userId: uuid("user_id")
+    .primaryKey()
+    .references(() => users.id, { onDelete: "cascade" }),
+  provider: aiProvider("provider").notNull(),
+  sealedKey: text("sealed_key").notNull(),
+  addedAt: timestamp("added_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // How the student studies a course. Study-along follows the syllabus week by
 // week; cram ranks the whole bank by what the next exam is worth.
 export const studyMode = pgEnum("study_mode", ["study_along", "cram"]);

@@ -3,6 +3,7 @@ import type { ResolveAi } from "./ai/resolve";
 import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
 import { describeError, type Env } from "./http";
+import { aiKeyRoutes, type AiKeyDeps } from "./routes/ai-key";
 import { planRoutes } from "./routes/plan";
 import { practiceRoutes } from "./practice/routes";
 import { progressRoutes } from "./routes/progress";
@@ -22,9 +23,11 @@ export type AppDeps = {
   auth: AuthProvider;
   /** Finds the AI to use for a student (ai/resolve.ts). */
   resolveAi: ResolveAi;
+  /** Lets students add their own AI key (routes/ai-key.ts). */
+  aiKeys: AiKeyDeps;
 };
 
-export function createApp({ db, storage, auth, resolveAi }: AppDeps) {
+export function createApp({ db, storage, auth, resolveAi, aiKeys }: AppDeps) {
   const app = new Hono<Env>();
 
   // The only route that works without signing in.
@@ -52,6 +55,7 @@ export function createApp({ db, storage, auth, resolveAi }: AppDeps) {
   const currentUser = (authUserId: string) => findOrCreateUser(db, authUserId);
 
   userRoutes(app, { db, storage, auth, currentUser });
+  aiKeyRoutes(app, { db, ...aiKeys, currentUser });
   documentRoutes(app, { db, storage, currentUser });
   extractionRoutes(app, { db, storage, resolveAi, currentUser });
   courseRoutes(app, { db, currentUser });
