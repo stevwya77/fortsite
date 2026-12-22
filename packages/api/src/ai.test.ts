@@ -87,4 +87,34 @@ describe("tutor on the shared AI call", () => {
     });
     expect(requests[0]!.parts).toContainEqual({ file: photo });
   });
+
+  test("asks which listed mistake it was only when there's a list, and turns \"none\" into nothing", async () => {
+    const work = {
+      courseName: "CS103",
+      prompt: "Prove it.",
+      solution: [{ outline: "Induct on n", work: "..." }],
+      stage: "solve" as const,
+      step: 0,
+      goal: "g",
+      givens: "x",
+      text: "Assume P(k+1).",
+      photo: null,
+    };
+    const mistakes = [{ key: "assumes_next_case", looksLike: "Assumes P(k+1).", notThis: "Assuming P(k)." }];
+    const named = { verdict: "incorrect", feedback: "What did you assume?", mistake: "assumes_next_case" };
+
+    const listed = fakeAsk(named);
+    expect(await tutorOn(listed.ask).checkWork({ ...work, mistakes })).toEqual(named as any);
+    expect(JSON.stringify(listed.requests[0]!.parts)).toContain("assumes_next_case: Assumes P(k+1).");
+    // The AI can only answer with a key from the list.
+    expect(listed.requests[0]!.schema.safeParse(named).success).toBe(true);
+    expect(listed.requests[0]!.schema.safeParse({ ...named, mistake: "made_up" }).success).toBe(false);
+
+    const none = await tutorOn(fakeAsk({ ...named, mistake: "none" }).ask).checkWork({ ...work, mistakes });
+    expect(none.mistake).toBeNull();
+
+    const without = fakeAsk({ verdict: "incorrect", feedback: "What did you assume?" });
+    await tutorOn(without.ask).checkWork(work);
+    expect(JSON.stringify(without.requests[0]!.parts)).not.toContain("list of common ones");
+  });
 });

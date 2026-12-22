@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { schema, type Db } from "../db";
+import { mistakeByKey } from "../mistakes";
 import type { FileStorage } from "../storage";
 import type { Attempt } from "./attempts";
 
@@ -19,6 +20,7 @@ export async function saveResponse(tx: Db, values: typeof stageResponses.$inferI
 
 /** What the API sends back for a stage response, with a short-lived link to its photo. */
 export async function publicResponse(storage: FileStorage, r: schema.StageResponse) {
+  const mistake = mistakeByKey(r.mistake);
   return {
     id: r.id,
     stage: r.stage,
@@ -28,6 +30,8 @@ export async function publicResponse(storage: FileStorage, r: schema.StageRespon
     photoUrl: r.photoKey ? await storage.signedUrl(r.photoKey) : null,
     verdict: r.verdict,
     feedback: r.feedback,
+    // The Focus Mode lesson for the mistake in this work, if it has one.
+    lesson: mistake && { mistake: mistake.key, title: mistake.lesson.title },
     createdAt: r.createdAt,
   };
 }

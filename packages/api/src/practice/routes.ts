@@ -7,6 +7,7 @@ import { schema, type Db } from "../db";
 import { readJson, type CurrentUser, type Env } from "../http";
 import { practiceCandidates } from "../learning/history";
 import { pickForSkill } from "../learning/recommendations";
+import { mistakesFor } from "../mistakes";
 import { ownedQuestion, ownedSkill } from "../queries";
 import { userPrefix, type FileStorage } from "../storage";
 import { findSymbols } from "../symbols";
@@ -25,7 +26,8 @@ import {
   type Question,
 } from "./attempts";
 import { recordEvidence } from "./evidence";
-import { aiFeedback, gradeExactAnswer, gradeOutline, gradeUnits } from "./grading";
+import { answerFocus, finishExplanation, focusOn, focusView, openFocus } from "./focus";
+import { aiFeedback, gradeExactAnswer, gradeOutline, gradeUnits, type Graded } from "./grading";
 import { deletePhotos, photoKeys } from "./photos";
 import { smallerFromBank, writePractice } from "./problems";
 import { publicResponse, saveResponse } from "./responses";
@@ -45,6 +47,8 @@ const PHOTO_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 /** Hints per step get more direct each time, up to this many. */
 const MAX_HINTS = 3;
+
+const LESSON_MOVED = "The lesson has moved on, maybe in another tab. Go back to the question and open it again.";
 
 /** Stages 3 to 5, where the student writes work. They need the outline first. */
 const WORK_STAGES: readonly string[] = ["setup", "solve", "check"] satisfies WorkStage[];
@@ -352,7 +356,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     if (photo) await storage.put(photoKey!, photo);
 
     const q = w.detail.question;
-    let result: { verdict: schema.StageResponse["verdict"]; feedback: string };
+    let result: Graded;
     if (stage === "check" && q.answerKind !== "none" && text) {
       // Automata and regexes are checked exactly by code.
       result = gradeExactAnswer(q.answerKind as AnswerKind, q.answerKey, text);
@@ -367,6 +371,8 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
           goal: w.attempt.goalNote,
           givens: w.attempt.givensNote,
           text,
+          // A lesson fits while the student is still working, not on the final answer.
+          mistakes: stage === "check" ? [] : mistakesFor(w.detail.real.flatMap((s) => s.skills.map((t) => t.name))),
           photo: photo ? { bytes: new Uint8Array(await photo.arrayBuffer()), contentType: photo.type } : null,
         }),
       );
@@ -500,6 +506,52 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       (tx) => recordEvidence(tx, w.attempt, step, input.data.step, "incorrect", "smaller"),
     );
     return c.json({ ...(await view(child)), generated }, 201);
+  });
+
+  // Focus Mode: a short lesson on the mistake behind a wrong step, then back to
+  // it (focus.ts). This opens the lesson, or picks it up where it was left.
+  app.post("/attempts/:id/focus", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
+    const input = await readJson(c, z.object({ responseId: z.uuid() }));
+    if (!input.ok) return input.response;
+    const found = await openFocus(db, w.attempt.id, input.data.responseId);
+    if (!found) return c.json({ error: "There's no lesson for that work." }, 404);
+    return c.json({ lesson: focusView(found.session, found.mistake) });
+  });
+
+  // Answers the part of the lesson the student is on: a choice, or a problem done alone.
+  app.post("/attempts/:id/focus/:mistake/answer", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
+    const input = await readJson(
+      c,
+      z.discriminatedUnion("part", [
+        // No choice means "I'm not sure".
+        z.object({ part: z.literal("quick"), choice: z.number().int().min(0).nullable() }),
+        z.object({ part: z.literal("guided"), choice: z.number().int().min(0) }),
+        z.object({ part: z.literal("alone"), text: z.string().trim().min(1).max(4000) }),
+      ]),
+    );
+    if (!input.ok) return input.response;
+    const found = await focusOn(db, w.attempt.id, c.req.param("mistake"));
+    if (!found) return c.json({ error: "Not found" }, 404);
+    const given = input.data;
+    if (found.session.part !== given.part) return c.json({ error: LESSON_MOVED }, 409);
+    if (given.part !== "alone" && given.choice !== null && given.choice >= found.mistake.lesson[given.part].choices.length) {
+      return c.json({ error: "Unknown choice" }, 400);
+    }
+    const answered = await answerFocus(db, tutor, found, given.part, given.part === "alone" ? given.text : given.choice);
+    if (!answered) return c.json({ error: LESSON_MOVED }, 409);
+    return c.json({ result: answered.result, lesson: focusView(answered.session, found.mistake) });
+  });
+
+  // Done reading the explanation.
+  app.post("/attempts/:id/focus/:mistake/next", requireOpenAttempt, async (c) => {
+    const w = c.get("practice");
+    const found = await focusOn(db, w.attempt.id, c.req.param("mistake"));
+    if (!found) return c.json({ error: "Not found" }, 404);
+    const moved = found.session.part === "explain" ? await finishExplanation(db, found.session) : null;
+    if (!moved) return c.json({ error: LESSON_MOVED }, 409);
+    return c.json({ lesson: focusView(moved, found.mistake) });
   });
 
   // Drill one skill: the bank's smallest question using it that wasn't

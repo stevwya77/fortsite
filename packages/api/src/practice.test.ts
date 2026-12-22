@@ -784,6 +784,9 @@ describe("which attempts can be worked on", () => {
     ["work"],
     ["hint", { stage: "unpack" }],
     ["smaller", { step: 0 }],
+    ["focus", { responseId: crypto.randomUUID() }],
+    ["focus/one_inclusion/answer", { part: "quick", choice: 0 }],
+    ["focus/one_inclusion/next"],
     ["finish", { confidence: 3 }],
   ];
 

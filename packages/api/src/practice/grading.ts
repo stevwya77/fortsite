@@ -64,8 +64,10 @@ export function gradeExactAnswer(kind: AnswerKind, key: string, text: string) {
   return { verdict, feedback: describeCheck(check) };
 }
 
+export type Graded = { verdict: "correct" | "partly" | "incorrect" | "unchecked"; feedback: string; mistake?: string | null };
+
 /** Runs an AI check, turning a failure into feedback so the student's work is never lost. */
-export async function aiFeedback(tutor: Tutor | null, run: (t: Tutor) => Promise<Feedback>) {
+export async function aiFeedback(tutor: Tutor | null, run: (t: Tutor) => Promise<Feedback>): Promise<Graded> {
   if (!tutor) {
     return { verdict: "unchecked" as const, feedback: "The AI tutor isn't set up on this server, so this wasn't checked." };
   }
@@ -77,6 +79,8 @@ export async function aiFeedback(tutor: Tutor | null, run: (t: Tutor) => Promise
         result.verdict === "unreadable" && !result.feedback
           ? "The photo couldn't be read. Try a sharper, well-lit photo."
           : result.feedback,
+      // Only work that isn't right has a mistake behind it.
+      mistake: result.verdict === "partly" || result.verdict === "incorrect" ? (result.mistake ?? null) : null,
     };
   } catch (err) {
     if (err instanceof TutorError) return { verdict: "unchecked" as const, feedback: `Not checked: ${err.message}` };

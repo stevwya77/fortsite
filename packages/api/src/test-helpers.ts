@@ -82,6 +82,11 @@ export function fakeTutor(): FakeTutor {
       if (fake.feedback instanceof Error) throw fake.feedback;
       return fake.feedback;
     },
+    async checkAlone(input) {
+      fake.calls.push({ method: "checkAlone", input });
+      if (fake.feedback instanceof Error) throw fake.feedback;
+      return fake.feedback;
+    },
     async hint(input) {
       fake.calls.push({ method: "hint", input });
       return `Hint level ${input.level}`;

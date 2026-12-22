@@ -4,6 +4,7 @@ import {
   date,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -274,6 +275,9 @@ export const stageResponses = pgTable(
     photoKey: text("photo_key"),
     verdict: verdict("verdict").notNull().default("unchecked"),
     feedback: text("feedback").notNull().default(""),
+    // The common mistake the tutor saw in work that wasn't right: a key in
+    // src/mistakes.ts. Null when none clearly fit. It opens a Focus Mode lesson.
+    mistake: text("mistake"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [index("stage_responses_attempt_idx").on(t.attemptId, t.createdAt)],
@@ -404,6 +408,48 @@ export const symbolDefinitions = pgTable(
   ],
 );
 
+// Focus Mode: a short lesson on the mistake behind a wrong step (src/mistakes.ts
+// has the lessons), one per mistake in an attempt. Kept apart from mastery
+// evidence: a lesson neither raises nor lowers mastery.
+export const focusSessions = pgTable(
+  "focus_sessions",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    attemptId: uuid("attempt_id")
+      .notNull()
+      .references(() => attempts.id, { onDelete: "cascade" }),
+    // The work the lesson was opened from.
+    responseId: uuid("response_id")
+      .notNull()
+      .references(() => stageResponses.id, { onDelete: "cascade" }),
+    // The mistake's key in src/mistakes.ts.
+    mistake: text("mistake").notNull(),
+    // Where the student is in the lesson.
+    part: text("part").$type<FocusPart>().notNull().default("quick"),
+    // 0 the first time through; 1 once the idea is being explained another way.
+    round: integer("round").notNull().default(0),
+    // Every answer given in the lesson, oldest first.
+    answers: jsonb("answers").$type<FocusAnswer[]>().notNull().default([]),
+    // Whether the problem done alone was right in the end. Null until finished.
+    passed: boolean("passed"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    finishedAt: timestamp("finished_at", { withTimezone: true }),
+  },
+  (t) => [unique("focus_sessions_attempt_mistake_unique").on(t.attemptId, t.mistake)],
+);
+
+/** A quick question, the explanation, a problem with help, a problem alone. */
+export type FocusPart = "quick" | "explain" | "guided" | "alone" | "done";
+
+export type FocusAnswer = {
+  part: "quick" | "guided" | "alone";
+  round: number;
+  /** The number of the choice (null for "I'm not sure"), or the text written. */
+  answer: number | string | null;
+  verdict: (typeof verdict.enumValues)[number];
+  feedback: string;
+};
+
 export type User = typeof users.$inferSelect;
 export type Document = typeof documents.$inferSelect;
 export type Course = typeof courses.$inferSelect;
@@ -413,6 +459,7 @@ export type Step = typeof steps.$inferSelect;
 export type Attempt = typeof attempts.$inferSelect;
 export type StageResponse = typeof stageResponses.$inferSelect;
 export type SkillEvidence = typeof skillEvidence.$inferSelect;
+export type FocusSession = typeof focusSessions.$inferSelect;
 export type SymbolDefinition = typeof symbolDefinitions.$inferSelect;
 export type SyllabusWeek = typeof syllabusWeeks.$inferSelect;
 export type CourseExam = typeof courseExams.$inferSelect;

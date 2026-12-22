@@ -6,6 +6,7 @@
     "build": "bun build src/index.ts --outdir dist --target node",
     "test": "bun test",
     "seed": "bun src/seed.ts",
+    "check:mistakes": "bun src/check-mistakes.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "bun src/db/migrate.ts"
   },
