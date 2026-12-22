@@ -1,11 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { ArrowLeft } from 'lucide-react'
 import { RichText } from '@/components/rich-text'
 import { Button } from '@/components/ui/button'
 import { UnitTags } from '@/components/unit-tags'
-import { json, useApi, type AttemptView, type Stage, type StageResponse } from '@/lib/api'
+import { json, useApi, type AttemptView, type FocusLesson, type Stage, type StageResponse } from '@/lib/api'
 import { useAction } from '@/lib/use-action'
 import { CheckStage } from './check-stage'
+import { FocusLessonScreen } from './focus-lesson'
 import { NextButton } from './next-button'
 import { OutlineStage } from './outline-stage'
 import { PinnedNotes } from './pinned-notes'
@@ -39,6 +41,9 @@ export function Practice({
   const api = useApi()
   const [view, setView] = useState<AttemptView | null>(null)
   const { error, setError, run } = useAction()
+  // A Focus Mode lesson, over the top of the question until the student goes back.
+  const [lesson, setLesson] = useState<{ response: StageResponse; opened: FocusLesson } | null>(null)
+  const scrollBack = useRef(0)
 
   const load = useCallback(async () => {
     try {
@@ -64,6 +69,17 @@ export function Practice({
     })
   }
 
+  function openLesson(response: StageResponse, opened: FocusLesson) {
+    scrollBack.current = window.scrollY
+    setLesson({ response, opened })
+  }
+  function closeLesson() {
+    // The question has to be back on the page before it can scroll to the same spot.
+    flushSync(() => setLesson(null))
+    window.scrollTo({ top: scrollBack.current })
+    load() // For how far the lesson got.
+  }
+
   const addResponse = (r: StageResponse) => setView((v) => v && { ...v, responses: [...v.responses, r] })
   const canEnter = (stage: Stage) =>
     stage === 'unit'
@@ -82,7 +98,7 @@ export function Practice({
         ? `Drilling ${attempt.focusSkill}`
         : null
 
-  return (
+  const questionScreen = (
     <section className="flex flex-col gap-5">
       <div>
         {attempt.parentAttemptId ? (
@@ -157,12 +173,12 @@ export function Practice({
               )}
               {attempt.stage === 'setup' && (
                 <>
-                  <WorkPanel view={view} stage="setup" step={null} onResponse={addResponse} placeholder="Write out the givens, assumptions and definitions you'll use." />
+                  <WorkPanel view={view} stage="setup" step={null} onResponse={addResponse} onLesson={openLesson} placeholder="Write out the givens, assumptions and definitions you'll use." />
                   <NextButton onClick={() => goTo('solve')}>Next: solve</NextButton>
                 </>
               )}
               {attempt.stage === 'solve' && (
-                <SolveStage view={view} onResponse={addResponse} onOpen={onOpen} onNext={() => goTo('check')} />
+                <SolveStage view={view} onResponse={addResponse} onLesson={openLesson} onOpen={onOpen} onNext={() => goTo('check')} />
               )}
               {attempt.stage === 'check' && <CheckStage view={view} onResponse={addResponse} onFinished={setView} />}
             </>
@@ -171,5 +187,13 @@ export function Practice({
         <PinnedNotes view={view} />
       </div>
     </section>
+  )
+
+  return (
+    <>
+      {lesson && <FocusLessonScreen view={view} response={lesson.response} opened={lesson.opened} onClose={closeLesson} />}
+      {/* Hidden rather than removed, so nothing typed is lost during a lesson. */}
+      <div className={lesson ? 'hidden' : ''}>{questionScreen}</div>
+    </>
   )
 }

@@ -124,7 +124,36 @@ export type StageResponse = {
   photoUrl: string | null
   verdict: Verdict
   feedback: string
+  /** The Focus Mode lesson for the mistake in this work, if it has one. */
+  lesson: { mistake: string; title: string } | null
   createdAt: string
+}
+
+/** A Focus Mode lesson, showing only the part the student is on. */
+export type FocusLesson = {
+  mistake: string
+  title: string
+  part: 'quick' | 'explain' | 'guided' | 'alone' | 'done'
+  /** 1 once the idea is being explained another way, else 0. */
+  round: number
+  /** Whether the problem done alone was right in the end. Null until finished. */
+  passed: boolean | null
+  /** For quick and guided. */
+  question: { prompt: string; choices: string[] } | null
+  /** The one to read first comes first. Empty where it would give the answer away. */
+  explanations: string[]
+  /** For alone. */
+  problem: string | null
+  /** An answer to the problem that couldn't be checked, to send again. */
+  draft: string
+}
+
+/** The feedback on one answer in a lesson. */
+export type FocusResult = {
+  verdict: Verdict
+  feedback: string
+  /** Which choice is right, once the student has found it or had their one try. */
+  rightChoice: number | null
 }
 
 export type SymbolItem = {
@@ -189,6 +218,8 @@ export type AttemptView = {
   outline: { outline: string; skills: { id: string; name: string }[] }[] | null
   responses: StageResponse[]
   children: { id: string; label: string; stage: Stage; parentStep: number | null; finishedAt: string | null }[]
+  /** The Focus Mode lessons opened in this attempt. */
+  lessons: { mistake: string; passed: boolean | null; finishedAt: string | null }[]
   tutorAvailable: boolean
   /** Once finished: how mastery of each skill used moved, and when it's next reviewed. */
   skillResults: SkillResult[] | null

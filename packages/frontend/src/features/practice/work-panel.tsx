@@ -6,6 +6,8 @@ import { useApi, type AttemptView, type StageResponse } from '@/lib/api'
 import { useAction } from '@/lib/use-action'
 import { Feedback } from './feedback'
 import { HintButton } from './hint-button'
+import { LessonOffer, type OpenLesson } from './lesson-offer'
+import { latestSubmit } from './responses'
 
 /** Typed work and/or a photo of handwriting for one stage or step, with the feedback on it. */
 export function WorkPanel({
@@ -13,6 +15,7 @@ export function WorkPanel({
   stage,
   step,
   onResponse,
+  onLesson,
   placeholder,
   label,
   compact,
@@ -23,6 +26,8 @@ export function WorkPanel({
   stage: 'setup' | 'solve' | 'check'
   step: number | null
   onResponse: (r: StageResponse) => void
+  /** Left out where work has no lessons, on the final answer. */
+  onLesson?: OpenLesson
   placeholder?: string
   label?: string
   compact?: boolean
@@ -30,7 +35,11 @@ export function WorkPanel({
   noPhoto?: boolean
 }) {
   const api = useApi()
-  const [text, setText] = useState('')
+  // Coming back to work that isn't right yet, start from what was sent rather than an empty box.
+  const [text, setText] = useState(() => {
+    const last = latestSubmit(view.responses, stage, step)
+    return last && last.verdict !== 'correct' ? last.text : ''
+  })
   const [photo, setPhoto] = useState<File | null>(null)
   const { busy, error, run } = useAction()
   const fileInput = useRef<HTMLInputElement>(null)
@@ -95,6 +104,7 @@ export function WorkPanel({
       </div>
       {error && <p className="text-sm text-destructive">{error}</p>}
       <Feedback responses={responses} />
+      {onLesson && <LessonOffer view={view} responses={responses} onLesson={onLesson} />}
     </div>
   )
 }

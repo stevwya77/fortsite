@@ -1,4 +1,4 @@
-import type { Stage, StageResponse, Verdict } from '@/lib/api'
+import type { AttemptView, Stage, StageResponse, Verdict } from '@/lib/api'
 
 /** The latest answer sent for one stage or solve step, if any. */
 export function latestSubmit(responses: StageResponse[], stage: Stage, step: number | null) {
@@ -10,6 +10,22 @@ export function latestWork(responses: StageResponse[], stage: Stage, step: numbe
   return responses.findLast(
     (r) => r.stage === stage && r.step === step && r.kind === 'submit' && (r.text || r.photoUrl),
   )
+}
+
+/** The Focus Mode lesson for the latest work in `responses`, and how far it got, if that work has one. */
+export function lessonFor(view: AttemptView, responses: StageResponse[]) {
+  const response = responses.findLast((r) => r.kind === 'submit')
+  if (!response?.lesson) return null
+  const { mistake, title } = response.lesson
+  const opened = view.lessons.find((l) => l.mistake === mistake)
+  const finishedAt = opened?.finishedAt
+  return {
+    response,
+    title,
+    state: !opened ? ('new' as const) : finishedAt ? ('finished' as const) : ('open' as const),
+    /** The lesson wasn't enough: it ended without the idea, or this work came after it. */
+    needsMore: !!finishedAt && (opened.passed === false || response.createdAt > finishedAt),
+  }
 }
 
 export const VERDICT_LABEL: Record<Verdict, string> = {
