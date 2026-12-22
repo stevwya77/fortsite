@@ -27,17 +27,17 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Piece | Tool | Where | Code |
 | --- | --- | --- | --- |
 | Website | React, Vite, Tailwind, shadcn/ui | CloudFront (static files) | `packages/frontend` |
-| API | Hono on Node 22 | AWS Lambda, us-east-2 | `packages/api/src/app.ts` |
+| API | Hono on Node 22 | AWS Lambda, us-east-2 | `packages/api/src/app.ts`, `routes/`, `practice/` |
 | Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `src/lib/auth.tsx` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
 | AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
 | Notation symbols | Plain pattern matching, no AI | Inside the API | `packages/api/src/symbols.ts` |
-| Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/mastery.ts`, `progress.ts` |
-| Study modes | Plain code over the course plan; the AI only reads syllabi and rubrics | Inside the API | `packages/api/src/plan.ts`, `course-docs.ts` |
-| Engagement (readiness, feedback, reminders) | Plain code over mastery and attempt history, no AI | Inside the API; calendar file made in the browser | `packages/api/src/engagement.ts`, `progress.ts` |
-| Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/components/practice.tsx` |
+| Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/learning/` (`mastery.ts`, `recommendations.ts`) |
+| Study modes | Plain code over the course plan; the AI only reads syllabi and rubrics | Inside the API | `packages/api/src/learning/` (`scheduling.ts`, `course-plan.ts`), `course-docs.ts` |
+| Engagement (readiness, feedback, reminders) | Plain code over mastery and attempt history, no AI | Inside the API; calendar file made in the browser | `packages/api/src/learning/` (`engagement.ts`, `history.ts`) |
+| Drag and drop | dnd-kit (works with touch and keyboard) | Browser | `packages/frontend/src/features/practice/outline-stage.tsx` |
 | Infrastructure | SST v3 | your AWS account | `sst.config.ts`, `infra/` |
 
 Locally, the same API runs with an embedded Postgres (PGlite) and saves files to a folder, so only Clerk and the AI need the internet. With `bun run dev:offline`, a local dev sign-in (`src/dev-auth.ts`, frontend `src/lib/auth.tsx`) replaces Clerk, so nothing does; `bun run seed` (`src/seed.ts`) fills the bank with made-up questions and history. The tests use the same embedded Postgres with fake sign-in, fake storage and a fake AI, so they need no network at all.
@@ -137,7 +137,7 @@ Before stage 1, a quick **unit step** asks which units of the course the questio
 
 Every skill's mastery and review date are computed from the student's history, not stored, so they always agree with it (deleting an attempt removes its effect).
 
-**Evidence.** Each solve step that uses a skill gives one piece of evidence the first time it's checked in an attempt: right, half right, or wrong. Retrying after feedback doesn't count again, and asking for a hint or a smaller problem before the step is checked counts as wrong. Work the AI couldn't check isn't evidence. These rows are the `skill_evidence` table.
+**Evidence.** Each solve step that uses a skill gives one piece of evidence the first time it's checked in an attempt: right, half right, or wrong. Retrying after feedback doesn't count again, and asking for a hint or a smaller problem before the step is checked counts as wrong. Work the AI couldn't check isn't evidence. Evidence is saved together with the work, hint or smaller problem it comes from, or not at all, so mastery never counts something missing from the student's history. These rows are the `skill_evidence` table.
 
 **Mastery** is Bayesian knowledge tracing: the chance the student knows the skill, starting at 10% and updated with each piece of evidence (learn 10%, slip 10%, guess 25%). 95% is mastered, which takes 4 right steps in a row for a new skill and more with mistakes. One slip after mastery drops it to about 83%, not to zero.
 
@@ -165,7 +165,7 @@ Each course is studied in one of two modes, switched on the Study tab. Both buil
 
 ## Engagement
 
-Everything here is plain code over the student's own mastery and history (`engagement.ts`), computed when asked, with no points for activity, no streaks and nothing ranked against other students.
+Everything here is plain code over the student's own mastery and history (`learning/engagement.ts`), computed when asked, with no points for activity, no streaks and nothing ranked against other students.
 
 **Exam readiness** (the Study tab, both modes) is the expected share of the next exam's points: each skill's share of the exam times the chance the student gets it right today. That chance is the knowledge tracing estimate, and for a mastered skill it's multiplied by the FSRS forgetting curve, so the number slips a little between reviews and comes back when they're done. Shares come from the same sources as cram mode (rubric, then past exams, then practice exams), over the weeks the next exam covers. Without an exam date it covers the whole course; without weights every skill a bank question uses counts the same. The card shows the change from a week ago, each unit's readiness, and the three skills with the most points still to win.
 

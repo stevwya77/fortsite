@@ -64,7 +64,7 @@ const readinessShares = (skillList: ReadinessSkill[], candidates: Candidate[], p
   examShares(skillList, plan.examScope, plan.examWeights, new Set(candidates.flatMap((c) => c.skillIds)));
 
 /**
- * The exam readiness estimate for the Study tab (src/engagement.ts), with the
+ * The exam readiness estimate for the Study tab (engagement.ts), with the
  * score a week ago to compare against. Null when no skill can count yet.
  */
 export async function courseReadiness(
