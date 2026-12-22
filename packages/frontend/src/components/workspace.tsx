@@ -3,11 +3,11 @@ import { Button } from '@/components/ui/button'
 import { Bank } from '@/components/bank'
 import { Documents } from '@/components/documents'
 import { Plan } from '@/components/plan'
-import { Practice } from '@/components/practice'
 import { Study } from '@/components/progress'
 import { inputClass } from '@/components/form'
 import { Review } from '@/components/review'
 import { Skills } from '@/components/skills'
+import { Practice } from '@/features/practice/practice'
 import { json, useApi, type Course, type Skill, type Starter } from '@/lib/api'
 
 type View =
