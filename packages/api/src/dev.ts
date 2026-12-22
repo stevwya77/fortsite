@@ -3,13 +3,12 @@
 // Clerk development instance works), or, offline, through the local dev
 // sign-in with FORTSITE_DEV_AUTH=1 (src/dev-auth.ts).
 import { join } from "node:path";
+import { aiOn, sameAiForAll, serverConnection } from "./ai/resolve";
 import { createApp } from "./app";
 import { type AuthProvider, createClerkAuth } from "./auth";
 import { createDevAuth, isLocalHost } from "./dev-auth";
 import { createLocalDb } from "./db/local";
-import { createExtractor } from "./extract";
 import { createLocalStorage } from "./storage";
-import { createTutor } from "./tutor";
 
 // Offline sign-in: no Clerk, no network. Only ever here, never in the Lambda handler.
 const devAuth = process.env.FORTSITE_DEV_AUTH === "1";
@@ -32,10 +31,9 @@ if (devAuth) {
 // Optional: without an AI key, everything works except splitting exams into
 // questions and the AI tutor (step checks, hints, smaller problems).
 // Claude is used if ANTHROPIC_API_KEY is set, otherwise Gemini's free tier if GEMINI_API_KEY is.
-const aiKeys = { anthropic: process.env.ANTHROPIC_API_KEY, gemini: process.env.GEMINI_API_KEY };
-const extractor = createExtractor(aiKeys);
-if (!extractor) console.warn("No ANTHROPIC_API_KEY or GEMINI_API_KEY in packages/api/.env, so splitting exams and the AI tutor are off.");
-else console.log(`Splitting exams with ${process.env.ANTHROPIC_API_KEY?.trim() ? "Claude" : "Gemini (free tier)"}`);
+const serverAi = serverConnection({ anthropic: process.env.ANTHROPIC_API_KEY, gemini: process.env.GEMINI_API_KEY });
+if (!serverAi) console.warn("No ANTHROPIC_API_KEY or GEMINI_API_KEY in packages/api/.env, so splitting exams and the AI tutor are off.");
+else console.log(`Splitting exams with ${serverAi.provider === "claude" ? "Claude" : "Gemini (free tier)"}`);
 
 const port = Number(process.env.PORT ?? 3000);
 const localDir = join(import.meta.dir, "..", ".local");
@@ -43,8 +41,7 @@ const app = createApp({
   db: await createLocalDb(join(localDir, "db")),
   storage: createLocalStorage(join(localDir, "uploads")),
   auth,
-  extractor,
-  tutor: createTutor(aiKeys),
+  resolveAi: sameAiForAll(aiOn(serverAi)),
 });
 
 console.log(`Local API running at http://localhost:${port}`);

@@ -470,16 +470,6 @@ describe("reviewing questions", () => {
   });
 });
 
-describe("choosing the AI", () => {
-  test("uses Claude when its key is set, Gemini otherwise, and nothing without a key", async () => {
-    const { createExtractor } = await import("./extract");
-    expect(createExtractor({})).toBeNull();
-    expect(createExtractor({ anthropic: " ", gemini: "" })).toBeNull();
-    expect(createExtractor({ gemini: "g-key" })).not.toBeNull();
-    expect(createExtractor({ anthropic: "a-key", gemini: "g-key" })).not.toBeNull();
-  });
-});
-
 describe("deleting a document while it's being split", () => {
   test("answers 404, saves nothing and logs no exam text", async () => {
     const extractor = fakeExtractor();

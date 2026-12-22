@@ -10,6 +10,7 @@
 import { join } from "node:path";
 import { and, eq } from "drizzle-orm";
 import { PDFDocument, StandardFonts } from "pdf-lib";
+import { aiOn, sameAiForAll } from "./ai/resolve";
 import { createApp } from "./app";
 import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
@@ -258,7 +259,7 @@ export async function seedDemo(db: Db, storage: FileStorage, authUserId: string,
     },
     async deleteAccount() {},
   };
-  const app = createApp({ db, storage, auth, extractor: null, tutor: null });
+  const app = createApp({ db, storage, auth, resolveAi: sameAiForAll(aiOn(null)) });
   const call = async (method: string, path: string, body?: unknown) => {
     const isForm = body instanceof FormData;
     const res = await app.request(path, {

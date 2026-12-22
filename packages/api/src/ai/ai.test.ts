@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { AiError, createAi, type Ask, type AskRequest } from "./ai";
-import { ExtractionError, extractorOn } from "./extract";
-import { TutorError, tutorOn } from "./tutor";
+import { ExtractionError, extractorOn } from "../extract";
+import { TutorError, tutorOn } from "../tutor";
+import { AiError, type Ask, type AskRequest } from "./provider";
+import { aiOn, serverConnection } from "./resolve";
 
 /** An Ask that records each request and then fails or answers as told. */
 function fakeAsk(result: AiError | unknown) {
@@ -18,12 +19,20 @@ const file = { bytes: new Uint8Array([1, 2, 3]), contentType: "application/pdf" 
 const extractInput = { file, kind: "exam", courseName: "CS103", existingSkills: [] };
 
 describe("choosing the AI", () => {
-  test("returns nothing without a key", () => {
-    const options = { label: "Test", timeoutMs: 1000 };
-    expect(createAi({}, options)).toBeNull();
-    expect(createAi({ anthropic: " ", gemini: "" }, options)).toBeNull();
-    expect(createAi({ gemini: "g-key" }, options)).not.toBeNull();
-    expect(createAi({ anthropic: "a-key" }, options)).not.toBeNull();
+  test("uses the server's key, preferring Claude", () => {
+    expect(serverConnection({})).toBeNull();
+    expect(serverConnection({ anthropic: " ", gemini: "" })).toBeNull();
+    expect(serverConnection({ gemini: "g-key" })).toEqual({ provider: "gemini", apiKey: "g-key" });
+    expect(serverConnection({ anthropic: " a-key ", gemini: "g-key" })).toEqual({ provider: "claude", apiKey: "a-key" });
+  });
+
+  test("builds both parts on a connection, and neither without one", () => {
+    expect(aiOn(null)).toEqual({ extractor: null, tutor: null });
+    for (const provider of ["claude", "gemini"] as const) {
+      const ai = aiOn({ provider, apiKey: "key" });
+      expect(ai.extractor).not.toBeNull();
+      expect(ai.tutor).not.toBeNull();
+    }
   });
 });
 

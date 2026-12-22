@@ -1,7 +1,7 @@
 import { Hono } from "hono";
+import type { ResolveAi } from "./ai/resolve";
 import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
-import type { QuestionExtractor } from "./extract";
 import { describeError, type Env } from "./http";
 import { planRoutes } from "./routes/plan";
 import { practiceRoutes } from "./practice/routes";
@@ -14,19 +14,17 @@ import { questionRoutes } from "./routes/questions";
 import { skillRoutes } from "./routes/skills";
 import { userRoutes } from "./routes/users";
 import type { FileStorage } from "./storage";
-import { TutorError, type Tutor } from "./tutor";
+import { TutorError } from "./tutor";
 
 export type AppDeps = {
   db: Db;
   storage: FileStorage;
   auth: AuthProvider;
-  /** The AI that splits exams into questions. Null when no API key is set. */
-  extractor?: QuestionExtractor | null;
-  /** The AI that checks practice work and gives hints. Null when no API key is set. */
-  tutor?: Tutor | null;
+  /** Finds the AI to use for a student (ai/resolve.ts). */
+  resolveAi: ResolveAi;
 };
 
-export function createApp({ db, storage, auth, extractor = null, tutor = null }: AppDeps) {
+export function createApp({ db, storage, auth, resolveAi }: AppDeps) {
   const app = new Hono<Env>();
 
   // The only route that works without signing in.
@@ -55,11 +53,11 @@ export function createApp({ db, storage, auth, extractor = null, tutor = null }:
 
   userRoutes(app, { db, storage, auth, currentUser });
   documentRoutes(app, { db, storage, currentUser });
-  extractionRoutes(app, { db, storage, extractor, currentUser });
+  extractionRoutes(app, { db, storage, resolveAi, currentUser });
   courseRoutes(app, { db, currentUser });
   skillRoutes(app, { db, currentUser });
   questionRoutes(app, { db, storage, currentUser });
-  practiceRoutes(app, { db, storage, tutor, currentUser });
+  practiceRoutes(app, { db, storage, resolveAi, currentUser });
   progressRoutes(app, { db, currentUser });
   planRoutes(app, { db, currentUser });
 

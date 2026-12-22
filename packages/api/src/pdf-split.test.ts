@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { PDFDocument, StandardFonts } from "pdf-lib";
-import type { Ask, AskRequest } from "./ai";
+import type { Ask, AskRequest } from "./ai/provider";
 import { extractorOn, type ExtractedExam } from "./extract";
 import { batches, findInPages, findQuestions, parseHeading } from "./pdf-split";
 

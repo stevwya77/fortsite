@@ -552,6 +552,47 @@ describe("the five stages", () => {
   });
 });
 
+describe("each student's own AI", () => {
+  test("a student's exams, checks and hints only ever use the AI resolved for them", async () => {
+    const own = () => ({ extractor: fakeExtractor(), tutor: fakeTutor() });
+    const alex = own();
+    const sam = own();
+    alex.extractor.next = exam;
+    sam.extractor.next = exam;
+    // resolveAi gets the app's own user ID, so look each student's up first.
+    const byId = new Map<string, { extractor: typeof alex.extractor | null; tutor: typeof alex.tutor | null }>();
+    const ctx = setup(db, { resolveAi: async (userId) => byId.get(userId) ?? { extractor: null, tutor: null } });
+    for (const [token, ai] of [["token-alex", alex], ["token-sam", sam]] as const) {
+      await ctx.send(token, "GET", "/me");
+      const [user] = await db.select().from(schema.users).where(sql`auth_user_id = ${token.replace("token-", "clerk_")}`);
+      byId.set(user!.id, ai);
+    }
+
+    const { questions } = await bank(ctx, { token: "token-sam" });
+    const { view } = await start(ctx, questions[0].id, "token-sam");
+    expect(view.tutorAvailable).toBe(true);
+    const path = `/attempts/${view.attempt.id}`;
+    expect((await ctx.send("token-sam", "POST", `${path}/unpack`, { goal: "g", givens: "x" })).status).toBe(200);
+    expect((await ctx.send("token-sam", "POST", `${path}/hint`, { stage: "unpack" })).status).toBe(200);
+    expect(sam.extractor.calls).toHaveLength(1);
+    expect(sam.tutor.calls.map((c) => c.method)).toEqual(["checkUnpack", "hint"]);
+
+    // Alex can't reach Sam's attempt, and none of Sam's work went to Alex's AI.
+    expect((await ctx.send("token-alex", "POST", `${path}/hint`, { stage: "unpack" })).status).toBe(404);
+    expect(alex.extractor.calls).toHaveLength(0);
+    expect(alex.tutor.calls).toHaveLength(0);
+    expect(sam.tutor.calls).toHaveLength(2);
+
+    // A student whose AI goes away keeps working, unchecked, while others keep theirs.
+    const [samRow] = await db.select().from(schema.users).where(sql`auth_user_id = 'clerk_sam'`);
+    byId.set(samRow!.id, { extractor: null, tutor: null });
+    expect((await body(await ctx.send("token-sam", "GET", path))).tutorAvailable).toBe(false);
+    const mine = await bank(ctx);
+    expect((await start(ctx, mine.questions[0].id)).view.tutorAvailable).toBe(true);
+    expect(alex.extractor.calls).toHaveLength(1);
+  });
+});
+
 describe("hints", () => {
   test("three hints per step, each more direct, then none", async () => {
     const { ctx, tutor } = context();

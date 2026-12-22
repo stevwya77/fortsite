@@ -2,6 +2,10 @@
 
 Short records of the bigger choices and why they were made, newest first. When a decision changes, add a new entry rather than editing the old one.
 
+### 2026-12-22: The AI is looked up per student, not fixed for the server
+**Options:** keep one AI for the whole server; look it up per student now; build student-supplied keys and account connections in one go.
+**Why:** Steph wants students to be able to bring their own AI, so the app works with whichever one they prefer and Fortsite doesn't have to pay for everyone's. Until now the server built one extractor and one tutor at startup and every route shared them. Now routes ask `resolveAi(userId)` when they need the AI, and each provider is its own file behind the same call (`ai/`), so prompts, grading rules, mastery and scheduling don't depend on who answers. Nothing changes for students yet: everyone still gets the server's AI, no settings or keys are stored, and there's no new screen. Storing a student's key is a separate decision, because it needs encryption, deletion with the account, and telling the student which company receives their files. Anthropic doesn't allow third-party apps to use a student's Claude subscription ([Claude Code legal page](https://code.claude.com/docs/en/legal-and-compliance)), so Claude can only be connected with an API key.
+
 ### 2026-12-22: Big files split by job, with calculations apart from queries
 **Why:** A code review Steph brought in found that changing one feature meant reading files of 500 to 1,200 lines that mixed routes, grading, queries and calculations. The API now has a file per resource (`routes/`), a folder for the solving flow (`practice/`) and one for mastery and planning (`learning/`), where the calculations are plain functions and separate files load their inputs. The practice screen has a file per stage. The stack, database schema, API responses and screens stayed the same. The review also suggested an `ai/` folder and a folder per feature for the other screens; those files are already one job each, so moving them would only change import paths.
 

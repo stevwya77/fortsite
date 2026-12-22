@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { AiError, createAi, type AiFailure, type Ask, type Image, type Part } from "./ai";
+import { AiError, type AiFailure, type Ask, type AskOptions, type Image, type Part } from "./ai/provider";
 
 /**
  * The AI tutor for the solving flow: it checks a student's work one step at a
  * time against the stored solution, gives hints, and writes smaller practice
- * problems. It never hands out the answer. Like the extractor, it uses Claude
- * when ANTHROPIC_API_KEY is set, else Gemini's free tier, and tests use a fake.
+ * problems. It never hands out the answer. Like the extractor, it runs
+ * on whichever AI the student is on (ai/resolve.ts), and tests use a fake.
  */
 export type Tutor = {
   /** Checks the stage 1 notes: is the goal what's asked, and are the givens complete? */
@@ -132,10 +132,9 @@ const MESSAGES: Record<AiFailure, string> = {
   unreadable: "The AI tutor's answer couldn't be read. Try again.",
 };
 
-/** Builds the tutor on whichever AI has a key (see ai.ts), or returns null when neither does. */
-export function createTutor(keys: { anthropic?: string; gemini?: string }): Tutor | null {
-  const ask = createAi(keys, { label: "Tutor", timeoutMs: 3 * 60 * 1000 });
-  return ask ? tutorOn(ask) : null;
+/** Builds the tutor on one AI connection (see ai/resolve.ts). */
+export function createTutor(connect: (options: AskOptions) => Ask): Tutor {
+  return tutorOn(connect({ label: "Tutor", timeoutMs: 3 * 60 * 1000 }));
 }
 
 /** One structured-output call, with failures turned into messages for the student. */

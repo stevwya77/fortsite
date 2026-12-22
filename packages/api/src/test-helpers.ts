@@ -1,3 +1,4 @@
+import { sameAiForAll, type ResolveAi } from "./ai/resolve";
 import { createApp } from "./app";
 import type { AuthProvider } from "./auth";
 import type { Db } from "./db";
@@ -94,7 +95,14 @@ export function fakeTutor(): FakeTutor {
   return fake;
 }
 
-export function setup(db: Db, options: { extractor?: QuestionExtractor | null; tutor?: Tutor | null } = {}) {
+/**
+ * The app on fakes, plus helpers to call it. Every student gets `extractor`
+ * and `tutor`, unless `resolveAi` says which AI each one gets.
+ */
+export function setup(
+  db: Db,
+  options: { extractor?: QuestionExtractor | null; tutor?: Tutor | null; resolveAi?: ResolveAi } = {},
+) {
   const files = new Map<string, File>();
   const deletedAccounts: string[] = [];
   const storage: FileStorage = {
@@ -126,7 +134,8 @@ export function setup(db: Db, options: { extractor?: QuestionExtractor | null; t
   };
   const extractor = options.extractor === undefined ? fakeExtractor() : options.extractor;
   const tutor = options.tutor === undefined ? fakeTutor() : options.tutor;
-  const app = createApp({ db, storage, auth, extractor, tutor });
+  const resolveAi = options.resolveAi ?? sameAiForAll({ extractor, tutor });
+  const app = createApp({ db, storage, auth, resolveAi });
 
   const as = (token: string) => ({ authorization: `Bearer ${token}` });
   const upload = (token: string, fields: Record<string, string | File>) => {

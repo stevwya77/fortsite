@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { AiError, createAi, type AiFailure, type Ask } from "./ai";
+import { AiError, type AiFailure, type Ask, type AskOptions } from "./ai/provider";
 import { courseDocReader, type CourseDocInput, type ExtractedRubric, type ExtractedSyllabus } from "./course-docs";
 import { batches, cutPages, findQuestions, type FoundQuestion } from "./pdf-split";
 
 /**
- * Splits an uploaded exam into questions, solution steps and skills, with
- * Claude (paid, preferred) or Gemini's free tier, whichever has a key.
- * The API takes this as a dependency, so tests use a fake and never call the AI.
+ * Splits an uploaded exam into questions, solution steps and skills, on
+ * whichever AI the student is on (ai/resolve.ts). Tests use a fake and never
+ * call the AI.
  *
  * When plain code can find the questions in a PDF (pdf-split.ts), the AI gets
  * a few questions' pages at a time, and each batch is handed to `save` as soon
@@ -149,11 +149,10 @@ const MESSAGES: Record<AiFailure, string> = {
   unreadable: "The AI's answer couldn't be read. Try again.",
 };
 
-/** Builds the extractor on whichever AI has a key (see ai.ts), or returns null when neither does. */
-export function createExtractor(keys: { anthropic?: string; gemini?: string }): QuestionExtractor | null {
+/** Builds the extractor on one AI connection (see ai/resolve.ts). */
+export function createExtractor(connect: (options: AskOptions) => Ask): QuestionExtractor {
   // Splitting a whole exam can take several minutes.
-  const ask = createAi(keys, { label: "Extraction", timeoutMs: 9 * 60 * 1000 });
-  return ask ? extractorOn(ask) : null;
+  return extractorOn(connect({ label: "Extraction", timeoutMs: 9 * 60 * 1000 }));
 }
 
 export function extractorOn(ask: Ask): QuestionExtractor {

@@ -1,9 +1,10 @@
 import { and, eq, lt, ne, or } from "drizzle-orm";
 import type { Hono } from "hono";
+import type { ResolveAi } from "../ai/resolve";
 import { answerKeyError } from "../automata";
 import { CourseDocError } from "../course-docs";
 import { schema, type Db } from "../db";
-import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam, type QuestionExtractor } from "../extract";
+import { EXTRACTABLE_TYPES, ExtractionError, labelNumber, type ExtractedExam } from "../extract";
 import { describeError, type CurrentUser, type Env } from "../http";
 import { saveRubric, saveSyllabus } from "../learning/course-plan";
 import { deletePhotos, photoKeys } from "../practice/photos";
@@ -30,16 +31,16 @@ const EXTRACTION_STALE_MS = 12 * 60 * 1000;
 type Deps = {
   db: Db;
   storage: FileStorage;
-  /** The AI that splits exams into questions. Null when no API key is set. */
-  extractor: QuestionExtractor | null;
+  resolveAi: ResolveAi;
   currentUser: CurrentUser;
 };
 
-export function extractionRoutes(app: Hono<Env>, { db, storage, extractor, currentUser }: Deps) {
+export function extractionRoutes(app: Hono<Env>, { db, storage, resolveAi, currentUser }: Deps) {
   app.post("/documents/:id/extract", async (c) => {
     const user = await currentUser(c.get("authUserId"));
     const doc = await ownedDocument(db, user.id, c.req.param("id"));
     if (!doc) return c.json({ error: "Not found" }, 404);
+    const { extractor } = await resolveAi(user.id);
     if (!extractor) return c.json({ error: "The AI isn't set up on this server (no AI key)" }, 503);
     if (!doc.courseId) return c.json({ error: "Choose a course for this document first" }, 400);
     if (!EXTRACTABLE_TYPES.has(doc.contentType)) {

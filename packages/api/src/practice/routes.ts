@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import type { Hono } from "hono";
 import { createMiddleware } from "hono/factory";
 import { z } from "zod";
+import type { ResolveAi } from "../ai/resolve";
 import type { AnswerKind } from "../automata";
 import { schema, type Db } from "../db";
 import { readJson, type CurrentUser, type Env } from "../http";
@@ -10,7 +11,7 @@ import { pickForSkill } from "../learning/recommendations";
 import { ownedQuestion, ownedSkill } from "../queries";
 import { userPrefix, type FileStorage } from "../storage";
 import { findSymbols } from "../symbols";
-import type { Tutor, WorkStage } from "../tutor";
+import type { WorkStage } from "../tutor";
 import {
   attemptDetail,
   MAX_DEPTH,
@@ -52,7 +53,7 @@ const WORK_STAGES: readonly string[] = ["setup", "solve", "check"] satisfies Wor
 type Deps = {
   db: Db;
   storage: FileStorage;
-  tutor: Tutor | null;
+  resolveAi: ResolveAi;
   currentUser: CurrentUser;
 };
 
@@ -64,8 +65,10 @@ type PracticeEnv = {
 /** Matches the `practicable` SQL in queries.ts. */
 const canPractice = (q: Question) => q.status === "reviewed" || q.origin === "practice";
 
-export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser }: Deps) {
-  const view = (attempt: Attempt) => attemptView({ db, storage, tutor }, attempt);
+export function practiceRoutes(app: Hono<Env>, { db, storage, resolveAi, currentUser }: Deps) {
+  const tutorFor = async (userId: string) => (await resolveAi(userId)).tutor;
+  const view = async (attempt: Attempt) =>
+    attemptView({ db, storage, tutor: await tutorFor(attempt.ownerId) }, attempt);
 
   // Starts practicing a question, or picks up the unfinished attempt (unless `fresh`).
   app.post("/questions/:id/attempts", async (c) => {
@@ -184,7 +187,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
     if (!input.ok) return input.response;
     const { goal, givens } = input.data;
     await db.update(attempts).set({ goalNote: goal, givensNote: givens }).where(eq(attempts.id, w.attempt.id));
-    const result = await aiFeedback(tutor, (t) =>
+    const result = await aiFeedback(await tutorFor(w.user.id), (t) =>
       t.checkUnpack({ courseName: w.detail.courseName, prompt: w.detail.question.prompt, goal, givens }),
     );
     const saved = await db.transaction((tx) =>
@@ -357,7 +360,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       // Automata and regexes are checked exactly by code.
       result = gradeExactAnswer(q.answerKind as AnswerKind, q.answerKey, text);
     } else {
-      result = await aiFeedback(tutor, async (t) =>
+      result = await aiFeedback(await tutorFor(w.user.id), async (t) =>
         t.checkWork({
           courseName: w.detail.courseName,
           prompt: q.prompt,
@@ -399,6 +402,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
   // A hint for the current stage or step, more direct each time it's asked.
   app.post("/attempts/:id/hint", requireOpenAttempt, async (c) => {
     const w = c.get("practice");
+    const tutor = await tutorFor(w.user.id);
     if (!tutor) return c.json({ error: "The AI tutor isn't set up on this server, so hints are off." }, 503);
     const input = await readJson(
       c,
@@ -473,6 +477,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
       : null;
     let generated = false;
     if (!questionId) {
+      const tutor = await tutorFor(w.user.id);
       if (!tutor) {
         return c.json({ error: "No smaller question in your bank uses this step's skill yet." }, 404);
       }
@@ -523,6 +528,7 @@ export function practiceRoutes(app: Hono<Env>, { db, storage, tutor, currentUser
         .filter((q) => q.skillIds.includes(skill.id))
         .sort((a, b) => a.realSteps - b.realSteps)[0];
       if (!source) return c.json({ error: `No reviewed question in your bank uses ${skill.name} yet.` }, 404);
+      const tutor = await tutorFor(user.id);
       if (!tutor) {
         return c.json({ error: `You've practiced every question that uses ${skill.name} today. Come back tomorrow.` }, 404);
       }

@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { AiError, type Ask } from "./ai";
+import { AiError, type Ask } from "./ai/provider";
 
 /**
  * Reads the two course documents behind the study modes (milestone 5):
  * a syllabus, for study-along mode's weeks and exam dates, and a grading
  * rubric or point breakdown, for cram mode's exam weights. Both go through
- * ai.ts like exam splitting, and both are drafts the student corrects.
+ * the student's AI like exam splitting, and both are drafts the student corrects.
  */
 
 export type CourseDocInput = {

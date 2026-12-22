@@ -31,7 +31,7 @@ The browser never talks to the database or the AI directly. The only direct trip
 | Sign-in | Clerk | Clerk's servers | `packages/api/src/auth.ts`, `src/lib/auth.tsx` in the frontend |
 | Database | Postgres via Drizzle ORM | Neon, us-east-2 | `packages/api/src/db/` |
 | File storage | S3 (private bucket) | AWS, us-east-2 | `packages/api/src/storage.ts`, `infra/storage.ts` |
-| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai.ts` (used by `extract.ts` and `tutor.ts`) |
+| AI | Gemini 3.8 Flash (free tier) now; Claude Opus 5.5 when `AnthropicApiKey` is set | Google / Anthropic | `packages/api/src/ai/` (used by `extract.ts`, `course-docs.ts` and `tutor.ts`). `ai/resolve.ts` picks the AI per student; for now everyone gets the server's |
 | Exact answer checks | Plain code, no AI | Inside the API | `packages/api/src/automata.ts` |
 | Notation symbols | Plain pattern matching, no AI | Inside the API | `packages/api/src/symbols.ts` |
 | Mastery and review scheduling | Knowledge tracing and ts-fsrs, plain code, no AI | Inside the API | `packages/api/src/learning/` (`mastery.ts`, `recommendations.ts`) |

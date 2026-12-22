@@ -51,7 +51,7 @@ fortsite/
 │   ├── api/            # Hono API → Lambda
 │   │   ├── drizzle/    # SQL migrations
 │   │   └── src/        # app.ts, routes/, practice/ (the solving flow), learning/ (mastery and
-│   │                   # planning), shared queries (queries.ts), AI (ai.ts, extract.ts,
+│   │                   # planning), shared queries (queries.ts), AI (ai/, extract.ts,
 │   │                   # course-docs.ts, tutor.ts), no-AI logic (pdf-split.ts, automata.ts,
 │   │                   # symbols.ts), auth (plus dev-auth.ts for offline), seed.ts (made-up data), storage, db/
 │   └── frontend/       # React site
